@@ -25,6 +25,7 @@ app = FastAPI(
 
 # Custom logging middleware
 @app.middleware("http")
+
 async def log_requests(request: Request, call_next):
     start_time = time.time()
     path = request.url.path

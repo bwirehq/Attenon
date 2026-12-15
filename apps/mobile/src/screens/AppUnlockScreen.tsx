@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, TextInput, Alert, Keyboard, AppState, AppStateStatus, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, TextInput, Alert, Keyboard, AppState, AppStateStatus, BackHandler, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme/useTheme';
@@ -50,12 +50,14 @@ export const AppUnlockScreen = ({ onUnlock }: AppUnlockScreenProps) => {
         checkBiometrics();
         loadUserName();
         const subscription = AppState.addEventListener('change', handleAppStateChange);
+        const backSubscription = BackHandler.addEventListener('hardwareBackPress', () => true);
         // Ensure keyboard pops up on mount (if no biometric auto-prompt or after delay)
         const timer = setTimeout(() => {
             pinInputRef.current?.focus();
         }, 600);
         return () => {
             subscription.remove();
+            backSubscription.remove();
             clearTimeout(timer);
         };
     }, []);
@@ -121,7 +123,7 @@ export const AppUnlockScreen = ({ onUnlock }: AppUnlockScreenProps) => {
             const success = await authenticateWithBiometric();
             if (success) {
                 await unlockApp();
-                onUnlock?.();
+                await onUnlock?.();
             } else {
                 if (!autoTrigger) {
                     Alert.alert('Authentication Failed', 'Biometric authentication was cancelled or failed. Please try again or use your PIN.');
@@ -152,7 +154,7 @@ export const AppUnlockScreen = ({ onUnlock }: AppUnlockScreenProps) => {
         const result = await verifyPINWithValidation(pinToVerify);
         if (result.success) {
             await unlockApp();
-            onUnlock?.();
+            await onUnlock?.();
         } else {
             Alert.alert('Error', result.error || 'Incorrect PIN. Please try again.');
             setPin('');

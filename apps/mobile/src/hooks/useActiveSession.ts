@@ -87,6 +87,7 @@ export function useActiveSession(instructorId: string | null) {
             return;
         }
 
+        setLoading(true);
         let isMounted = true;
 
         const fetchActiveSessions = async () => {

@@ -1,7 +1,18 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Dimensions, RefreshControl, BackHandler, Animated } from 'react-native';
+import {
+    View,
+    Text,
+    StyleSheet,
+    ScrollView,
+    TouchableOpacity,
+    Pressable,
+    RefreshControl,
+    BackHandler,
+    Animated,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { AppSymbol } from '../components/AppSymbol';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '../theme/useTheme';
 import { colorPalette } from '../theme/colors';
@@ -10,8 +21,17 @@ import { getCurrentUser } from '../services/session';
 import { getStudentClasses } from '../services/data';
 import type { Class } from '../lib/supabase';
 
+/**
+ * Industry agenda pattern (Apple Calendar / Fantastical / Material lists):
+ * - Compact “next” status row (not a fat hero card)
+ * - Solid black Today / Week pill toggle
+ * - Time column + title column — no nested white cards
+ * - Day section headers in week view
+ */
+
 interface MyScheduleScreenProps {
     onBack?: () => void;
+    hideBack?: boolean;
     onNavigateToFaceAttendance?: (classData: Class) => void;
 }
 
@@ -23,16 +43,16 @@ interface ClassWithEnrollment extends Class {
     };
 }
 
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
-const HEADER_HEIGHT = 200;
-const SHEET_OVERLAP = 50;
 const DAYS_ORDER = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const CACHE_KEY_SCHEDULE = '@student_schedule_classes';
+const TIME_COL = 72;
 
-export const MyScheduleScreen = ({ onBack, onNavigateToFaceAttendance }: MyScheduleScreenProps) => {
+export const MyScheduleScreen = ({ onBack, hideBack, onNavigateToFaceAttendance }: MyScheduleScreenProps) => {
     const { colors, isDark } = useTheme();
     const insets = useSafeAreaInsets();
     const shimmerAnimation = useRef(new Animated.Value(0)).current;
+    const segmentX = useRef(new Animated.Value(0)).current;
+    const [segmentWidth, setSegmentWidth] = useState(0);
     const [classes, setClasses] = useState<ClassWithEnrollment[]>([]);
     const [loading, setLoading] = useState(true);
     const [isInitialLoad, setIsInitialLoad] = useState(true);
@@ -43,23 +63,24 @@ export const MyScheduleScreen = ({ onBack, onNavigateToFaceAttendance }: MySched
 
     useEffect(() => {
         const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
-            onBack?.();
+            if (hideBack || !onBack) return false;
+            onBack();
             return true;
         });
         return () => backHandler.remove();
-    }, [onBack]);
+    }, [onBack, hideBack]);
 
     useEffect(() => {
         const animation = Animated.loop(
             Animated.sequence([
                 Animated.timing(shimmerAnimation, {
                     toValue: 1,
-                    duration: 1500,
+                    duration: 1400,
                     useNativeDriver: true,
                 }),
                 Animated.timing(shimmerAnimation, {
                     toValue: 0,
-                    duration: 1500,
+                    duration: 1400,
                     useNativeDriver: true,
                 }),
             ])
@@ -74,6 +95,17 @@ export const MyScheduleScreen = ({ onBack, onNavigateToFaceAttendance }: MySched
         return () => clearInterval(timer);
     }, []);
 
+    useEffect(() => {
+        if (segmentWidth <= 0) return;
+        Animated.spring(segmentX, {
+            toValue: activeTab === 'today' ? 0 : segmentWidth / 2,
+            useNativeDriver: true,
+            damping: 20,
+            stiffness: 260,
+            mass: 0.75,
+        }).start();
+    }, [activeTab, segmentWidth, segmentX]);
+
     const loadCachedData = async () => {
         try {
             const cachedClasses = await AsyncStorage.getItem(CACHE_KEY_SCHEDULE);
@@ -83,19 +115,16 @@ export const MyScheduleScreen = ({ onBack, onNavigateToFaceAttendance }: MySched
                 setIsInitialLoad(false);
             }
             loadSchedule();
-        } catch (error) {
-            console.error('Error loading cached schedule:', error);
+        } catch (err) {
+            console.error('Error loading cached schedule:', err);
             loadSchedule();
         }
     };
 
     const loadSchedule = async (isRefresh = false) => {
         try {
-            if (isRefresh) {
-                setRefreshing(true);
-            } else if (isInitialLoad) {
-                setLoading(true);
-            }
+            if (isRefresh) setRefreshing(true);
+            else if (isInitialLoad) setLoading(true);
             setError(null);
 
             const user = await getCurrentUser();
@@ -110,8 +139,8 @@ export const MyScheduleScreen = ({ onBack, onNavigateToFaceAttendance }: MySched
             const studentClasses = await getStudentClasses(user.id);
             setClasses(studentClasses as ClassWithEnrollment[]);
             await AsyncStorage.setItem(CACHE_KEY_SCHEDULE, JSON.stringify(studentClasses));
-        } catch (error) {
-            console.error('Error loading schedule:', error);
+        } catch (err) {
+            console.error('Error loading schedule:', err);
             setError('Failed to load schedule. Please try again.');
         } finally {
             setLoading(false);
@@ -120,83 +149,62 @@ export const MyScheduleScreen = ({ onBack, onNavigateToFaceAttendance }: MySched
         }
     };
 
-    const onRefresh = () => {
-        loadSchedule(true);
-    };
+    const todayName = useMemo(
+        () => new Date().toLocaleDateString('en-US', { weekday: 'long' }),
+        []
+    );
 
-    const formatSchedule = (schedule: string | null): string => {
-        if (!schedule) return 'Schedule not available';
-        try {
-            const parsed = JSON.parse(schedule);
-            if (typeof parsed === 'object') {
-                const days = Object.keys(parsed);
-                return days.map(day => `${day}: ${parsed[day]}`).join(', ');
-            }
-            return schedule;
-        } catch {
-            return schedule;
-        }
-    };
-
-    const todayName = useMemo(() => {
-        return new Date().toLocaleDateString('en-US', { weekday: 'long' });
-    }, []);
+    const dateLabel = useMemo(
+        () =>
+            new Date().toLocaleDateString('en-US', {
+                weekday: 'short',
+                month: 'short',
+                day: 'numeric',
+            }),
+        []
+    );
 
     const parseTime = (timeStr: string): { hours: number; minutes: number } => {
-        if (!timeStr || typeof timeStr !== 'string') {
-            return { hours: 0, minutes: 0 };
-        }
+        if (!timeStr || typeof timeStr !== 'string') return { hours: 0, minutes: 0 };
         const parts = timeStr.trim().split(' ');
-        if (parts.length !== 2) {
-            return { hours: 0, minutes: 0 };
-        }
+        if (parts.length !== 2) return { hours: 0, minutes: 0 };
         const [time, modifier] = parts;
         const timeParts = time.split(':');
-        if (timeParts.length !== 2) {
-            return { hours: 0, minutes: 0 };
-        }
+        if (timeParts.length !== 2) return { hours: 0, minutes: 0 };
         let hours = parseInt(timeParts[0], 10);
         const minutes = parseInt(timeParts[1], 10);
         if (isNaN(hours) || isNaN(minutes) || hours < 0 || hours > 12 || minutes < 0 || minutes > 59) {
             return { hours: 0, minutes: 0 };
         }
         const mod = modifier.toUpperCase();
-        if (mod === 'AM') {
-            if (hours === 12) hours = 0;
-        } else if (mod === 'PM') {
-            if (hours !== 12) hours += 12;
-        }
+        if (mod === 'AM' && hours === 12) hours = 0;
+        else if (mod === 'PM' && hours !== 12) hours += 12;
         return { hours, minutes };
     };
 
-    const parseFirstTimeFromSchedule = (schedule: string | null, day: string): { hours: number; minutes: number; label: string } | null => {
+    const getDayTimeRange = (schedule: string | null, day: string): string | null => {
         if (!schedule) return null;
-        let timePart: string | null = null;
         try {
             const parsed = JSON.parse(schedule);
             if (parsed && typeof parsed === 'object' && parsed[day]) {
-                const value = parsed[day];
-                if (typeof value === 'string') {
-                    timePart = value.split('-')[0].trim();
-                }
+                return String(parsed[day]).trim();
             }
         } catch {
             let s = schedule;
-            if (s.includes(day + 's')) {
-                s = s.replace(day + 's', '');
-            } else if (s.includes(day)) {
-                s = s.replace(day, '');
-            }
-            const parts = s.trim().split('-');
-            timePart = parts[0]?.trim() || null;
+            if (s.includes(day + 's')) s = s.replace(day + 's', '');
+            else if (s.includes(day)) s = s.replace(day, '');
+            const trimmed = s.trim();
+            return trimmed || null;
         }
-        if (!timePart) return null;
-        try {
-            const { hours, minutes } = parseTime(timePart);
-            return { hours, minutes, label: timePart };
-        } catch {
-            return null;
-        }
+        return null;
+    };
+
+    const parseStartFromRange = (range: string | null): { hours: number; minutes: number; label: string } | null => {
+        if (!range) return null;
+        const start = range.split('-')[0]?.trim();
+        if (!start) return null;
+        const { hours, minutes } = parseTime(start);
+        return { hours, minutes, label: start };
     };
 
     const formatCountdown = (minutes: number): string => {
@@ -206,6 +214,12 @@ export const MyScheduleScreen = ({ onBack, onNavigateToFaceAttendance }: MySched
         return `${m}m`;
     };
 
+    const formatStartEnd = (range: string | null): { start: string; end: string } => {
+        if (!range) return { start: '—', end: '' };
+        const [start, end] = range.split('-').map((p) => p.trim());
+        return { start: start || '—', end: end || '' };
+    };
+
     const todaysClasses = useMemo(() => {
         if (!classes.length) return [];
         return classes.filter((classItem) => {
@@ -213,11 +227,10 @@ export const MyScheduleScreen = ({ onBack, onNavigateToFaceAttendance }: MySched
             try {
                 const parsed = JSON.parse(classItem.schedule);
                 if (parsed && typeof parsed === 'object') {
-                    const days = Object.keys(parsed);
-                    return days.some((day) => day.toLowerCase() === todayName.toLowerCase());
+                    return Object.keys(parsed).some((day) => day.toLowerCase() === todayName.toLowerCase());
                 }
             } catch {
-                // fall through to string includes
+                // fall through
             }
             return classItem.schedule.includes(todayName);
         });
@@ -228,305 +241,345 @@ export const MyScheduleScreen = ({ onBack, onNavigateToFaceAttendance }: MySched
         diffMinutes: number;
         startLabel: string;
     } | null>(() => {
-        if (!todaysClasses.length) {
-            return null;
-        }
-        const now = currentTime;
-        const currentMinutes = now.getHours() * 60 + now.getMinutes();
+        if (!todaysClasses.length) return null;
+        const currentMinutes = currentTime.getHours() * 60 + currentTime.getMinutes();
         let best: { classItem: ClassWithEnrollment; diffMinutes: number; startLabel: string } | null = null;
         let minDiff = Infinity;
 
         todaysClasses.forEach((classItem) => {
-            const info = parseFirstTimeFromSchedule(classItem.schedule as string | null, todayName);
+            const range = getDayTimeRange(classItem.schedule as string | null, todayName);
+            const info = parseStartFromRange(range);
             if (!info) return;
-            const classMinutes = info.hours * 60 + info.minutes;
-            const diff = classMinutes - currentMinutes;
+            const diff = info.hours * 60 + info.minutes - currentMinutes;
             if (diff > 0 && diff < minDiff) {
                 minDiff = diff;
                 best = { classItem, diffMinutes: diff, startLabel: info.label };
             }
         });
-
         return best;
     }, [todaysClasses, currentTime, todayName]);
 
     const groupedSchedule = useMemo(() => {
         const groups: Record<string, ClassWithEnrollment[]> = {};
-        classes.forEach(classItem => {
+        classes.forEach((classItem) => {
             if (!classItem.schedule) return;
-            // Add class to ALL matching days, not just the first
-            DAYS_ORDER.forEach(day => {
+            DAYS_ORDER.forEach((day) => {
                 if (classItem.schedule?.includes(day + 's') || classItem.schedule?.includes(day)) {
                     if (!groups[day]) groups[day] = [];
                     groups[day].push(classItem);
                 }
             });
         });
-
-        const sortedGroups: Record<string, ClassWithEnrollment[]> = {};
-        DAYS_ORDER.forEach(day => {
-            if (groups[day]) sortedGroups[day] = groups[day];
+        const sorted: Record<string, ClassWithEnrollment[]> = {};
+        DAYS_ORDER.forEach((day) => {
+            if (groups[day]) sorted[day] = groups[day];
         });
-        return sortedGroups;
+        return sorted;
     }, [classes]);
-
-    const stats = useMemo(() => {
-        return {
-            todayCount: todaysClasses.length,
-            totalWeekly: classes.filter(c => c.schedule).length,
-            enrolled: classes.length
-        };
-    }, [todaysClasses, classes]);
 
     const shimmerOpacity = shimmerAnimation.interpolate({
         inputRange: [0, 1],
-        outputRange: [0.3, 0.7],
+        outputRange: [0.35, 0.7],
     });
 
-    const SkeletonBox = ({ style }: { style?: any }) => (
-        <Animated.View
-            style={[
-                {
-                    backgroundColor: isDark ? colorPalette.grey[700] : colorPalette.grey[200],
-                    borderRadius: 8,
-                    opacity: shimmerOpacity,
-                },
-                style,
-            ]}
-        />
-    );
+    const sheetBg = isDark ? colorPalette.grey[900] : colors.white;
+    const pageFill = sheetBg;
+    const ink = isDark ? '#FFFFFF' : '#111111';
+    const muted = isDark ? colorPalette.grey[400] : colorPalette.grey[500];
+    const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
+    const accent = isDark ? colorPalette.frozenLake[300] : colorPalette.frozenLake[600];
+    const nextStripBg = isDark ? colorPalette.grey[900] : colorPalette.grey[50];
 
-    const ScheduleCardSkeleton = () => (
-        <View style={[styles.card, {
-            backgroundColor: isDark ? colorPalette.grey[800] : colors.white,
-            borderLeftColor: isDark ? colorPalette.grey[600] : colorPalette.grey[300],
-        }]}>
-            <View style={styles.timeColumn}>
-                <SkeletonBox style={{ width: 16, height: 16, borderRadius: 8 }} />
-                <SkeletonBox style={{ width: 50, height: 12, marginTop: 4 }} />
+    const SkeletonRow = () => (
+        <View style={styles.eventRow}>
+            <View style={styles.timeCol}>
+                <Animated.View style={[styles.skelBlock, { width: 48, height: 12, opacity: shimmerOpacity, backgroundColor: hairline }]} />
+                <Animated.View style={[styles.skelBlock, { width: 40, height: 12, marginTop: 6, opacity: shimmerOpacity, backgroundColor: hairline }]} />
             </View>
-            <View style={styles.cardInfo}>
-                <SkeletonBox style={{ width: 60, height: 10, marginBottom: 6 }} />
-                <SkeletonBox style={{ width: '80%', height: 16, marginBottom: 4 }} />
-                <SkeletonBox style={{ width: '60%', height: 12 }} />
+            <View style={styles.eventMain}>
+                <Animated.View style={[styles.skelBlock, { width: '70%', height: 16, opacity: shimmerOpacity, backgroundColor: hairline }]} />
+                <Animated.View style={[styles.skelBlock, { width: '45%', height: 12, marginTop: 8, opacity: shimmerOpacity, backgroundColor: hairline }]} />
             </View>
         </View>
     );
 
-    const ScheduleSkeleton = () => (
-        <View>
-            {[1, 2, 3].map((i) => (
-                <ScheduleCardSkeleton key={i} />
-            ))}
-        </View>
-    );
+    const renderEvent = (
+        classItem: ClassWithEnrollment,
+        day: string,
+        idx: number,
+        opts?: { isNext?: boolean; showDivider?: boolean }
+    ) => {
+        const range = getDayTimeRange(classItem.schedule as string | null, day);
+        const { start, end } = formatStartEnd(range);
+        const isNext = !!opts?.isNext;
+
+        return (
+            <TouchableOpacity
+                key={`${classItem.id}-${day}-${idx}`}
+                activeOpacity={0.7}
+                onPress={() => onNavigateToFaceAttendance?.(classItem)}
+                style={[
+                    styles.eventRow,
+                    opts?.showDivider !== false && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: hairline },
+                ]}
+            >
+                <View style={styles.timeCol}>
+                    <Text style={[styles.timeStart, { color: ink }]}>{start}</Text>
+                    {end ? <Text style={[styles.timeEnd, { color: muted }]}>{end}</Text> : null}
+                </View>
+
+                <View style={[styles.accentBar, { backgroundColor: isNext ? ink : accent }]} />
+
+                <View style={styles.eventMain}>
+                    <View style={styles.eventTitleRow}>
+                        <Text style={[styles.eventTitle, { color: ink }]} numberOfLines={2}>
+                            {classItem.title}
+                        </Text>
+                        {isNext ? (
+                            <Text style={[styles.nextLabel, { color: muted }]}>Next</Text>
+                        ) : null}
+                    </View>
+                    <Text style={[styles.eventMeta, { color: muted }]} numberOfLines={1}>
+                        {[classItem.course_code, classItem.department, classItem.level]
+                            .filter(Boolean)
+                            .join(' · ')}
+                    </Text>
+                </View>
+            </TouchableOpacity>
+        );
+    };
 
     return (
-        <View style={[styles.container, { backgroundColor: colors.background }]}>
-            {/* 1. Fixed Header Background */}
-            <View style={[styles.headerBackground, { height: HEADER_HEIGHT, backgroundColor: colors.black }]} />
-
-            {/* 2. Scrollable Content */}
+        <View style={[styles.container, { backgroundColor: pageFill }]}>
             <ScrollView
-                style={styles.scrollView}
-                contentContainerStyle={styles.scrollContent}
+                style={[styles.scroll, { backgroundColor: pageFill }]}
+                contentContainerStyle={{
+                    flexGrow: 1,
+                    paddingBottom: insets.bottom + (hideBack ? 120 : layout.spacing.xl),
+                }}
                 showsVerticalScrollIndicator={false}
-                stickyHeaderIndices={[2]}
                 refreshControl={
                     <RefreshControl
                         refreshing={refreshing}
-                        onRefresh={onRefresh}
-                        tintColor={colors.white}
-                        progressViewOffset={HEADER_HEIGHT}
+                        onRefresh={() => loadSchedule(true)}
+                        tintColor="#fff"
                     />
                 }
             >
-                {/* Spacer */}
-                <View style={{ height: HEADER_HEIGHT - SHEET_OVERLAP }} />
+                <View
+                    style={[
+                        styles.headerSection,
+                        {
+                            backgroundColor: colors.black,
+                            paddingTop: insets.top + layout.spacing.md,
+                        },
+                    ]}
+                >
+                    <View style={styles.headerRow}>
+                        {hideBack ? (
+                            <View style={styles.headerSide} />
+                        ) : (
+                            <TouchableOpacity onPress={onBack} style={styles.headerSide} hitSlop={12}>
+                                <AppSymbol
+                                    name="chevron.left"
+                                    size={20}
+                                    tintColor="#fff"
+                                    weight="semibold"
+                                    fallback={<Ionicons name="chevron-back" size={20} color="#fff" />}
+                                />
+                            </TouchableOpacity>
+                        )}
+                        <View style={styles.headerCenter}>
+                            <Text style={styles.headerTitle}>Schedule</Text>
+                            <Text style={styles.headerSubtitle}>{dateLabel}</Text>
+                        </View>
+                        <View style={styles.headerSide} />
+                    </View>
+                </View>
 
-                {/* White Sheet */}
-                <View style={[styles.whiteSheet, {
-                    backgroundColor: isDark ? colorPalette.grey[900] : colors.white,
-                    minHeight: SCREEN_HEIGHT - (HEADER_HEIGHT - SHEET_OVERLAP)
-                }]}>
-                    {/* Overlapping Overview Section */}
-                    <View style={styles.overviewHeader}>
-                        {/* Circle Metric: Countdown or Icon */}
-                        <View style={[styles.circleContainer, { borderColor: isDark ? colorPalette.grey[900] : colors.white }]}>
-                            <View style={[styles.circleContent, {
-                                backgroundColor: isDark
-                                    ? (nextClassInfo ? colorPalette.frozenLake[900] : colorPalette.grey[800])
-                                    : (nextClassInfo ? colorPalette.frozenLake[100] : colorPalette.grey[100])
-                            }]}>
-                                {nextClassInfo ? (
-                                    <>
-                                        <Text style={[styles.countdownValue, { color: isDark ? colorPalette.frozenLake[300] : colorPalette.frozenLake[700] }]}>
-                                            {formatCountdown(nextClassInfo.diffMinutes)}
-                                        </Text>
-                                        <Text style={[styles.countdownLabel, { color: isDark ? colorPalette.frozenLake[400] : colorPalette.frozenLake[600] }]}>
-                                            until class
-                                        </Text>
-                                    </>
-                                ) : (
-                                    <Ionicons
-                                        name="calendar-outline"
-                                        size={40}
-                                        color={isDark ? colors.text.secondary : colors.text.tertiary}
-                                    />
+                <View
+                    style={[
+                        styles.sheet,
+                        {
+                            backgroundColor: sheetBg,
+                            minHeight: layout.window.height * 0.55,
+                            flexGrow: 1,
+                        },
+                    ]}
+                >
+                {nextClassInfo && activeTab === 'today' ? (
+                    <Pressable
+                        onPress={() => onNavigateToFaceAttendance?.(nextClassInfo.classItem)}
+                        style={[styles.nextStrip, { backgroundColor: nextStripBg, borderBottomColor: hairline }]}
+                    >
+                        <View style={styles.nextStripLeft}>
+                            <Text style={[styles.nextStripKicker, { color: muted }]}>Up next in</Text>
+                            <Text style={[styles.nextStripCountdown, { color: ink }]}>
+                                {formatCountdown(nextClassInfo.diffMinutes)}
+                            </Text>
+                        </View>
+                        <View style={styles.nextStripRight}>
+                            <Text style={[styles.nextStripTitle, { color: ink }]} numberOfLines={1}>
+                                {nextClassInfo.classItem.title}
+                            </Text>
+                            <Text style={[styles.nextStripMeta, { color: muted }]} numberOfLines={1}>
+                                {nextClassInfo.startLabel}
+                                {nextClassInfo.classItem.course_code
+                                    ? ` · ${nextClassInfo.classItem.course_code}`
+                                    : ''}
+                            </Text>
+                        </View>
+                        <AppSymbol
+                            name="chevron.right"
+                            size={14}
+                            tintColor={muted}
+                            weight="semibold"
+                            fallback={<Ionicons name="chevron-forward" size={14} color={muted} />}
+                        />
+                    </Pressable>
+                ) : null}
+
+                <View
+                    style={[
+                        styles.segmentShell,
+                        {
+                            backgroundColor: isDark
+                                ? 'rgba(255,255,255,0.08)'
+                                : 'rgba(0,0,0,0.06)',
+                        },
+                    ]}
+                    onLayout={(e) => setSegmentWidth(e.nativeEvent.layout.width)}
+                >
+                    {segmentWidth > 0 ? (
+                        <Animated.View
+                            pointerEvents="none"
+                            style={[
+                                styles.segmentChip,
+                                {
+                                    width: segmentWidth / 2 - 4,
+                                    backgroundColor: isDark
+                                        ? 'rgba(255,255,255,0.16)'
+                                        : '#111111',
+                                    transform: [{ translateX: Animated.add(segmentX, 2) }],
+                                },
+                            ]}
+                        />
+                    ) : null}
+                    {(['today', 'week'] as const).map((tab) => {
+                        const selected = activeTab === tab;
+                        return (
+                            <Pressable
+                                key={tab}
+                                onPress={() => setActiveTab(tab)}
+                                style={styles.segmentItem}
+                                accessibilityRole="tab"
+                                accessibilityState={{ selected }}
+                            >
+                                <Text
+                                    style={[
+                                        styles.segmentLabel,
+                                        {
+                                            color: selected ? '#fff' : muted,
+                                            fontFamily: selected
+                                                ? 'Montserrat_700Bold'
+                                                : 'Montserrat_500Medium',
+                                        },
+                                    ]}
+                                >
+                                    {tab === 'today' ? 'Today' : 'Week'}
+                                </Text>
+                            </Pressable>
+                        );
+                    })}
+                </View>
+
+                <View style={styles.list}>
+                    {isInitialLoad && loading ? (
+                        <>
+                            <SkeletonRow />
+                            <SkeletonRow />
+                            <SkeletonRow />
+                        </>
+                    ) : error ? (
+                        <View style={styles.empty}>
+                            <AppSymbol
+                                name="exclamationmark.triangle"
+                                size={36}
+                                tintColor={colors.error}
+                                fallback={<Ionicons name="alert-circle-outline" size={36} color={colors.error} />}
+                            />
+                            <Text style={[styles.emptyTitle, { color: ink }]}>{error}</Text>
+                            <TouchableOpacity
+                                style={[styles.retry, { backgroundColor: ink }]}
+                                onPress={() => loadSchedule()}
+                            >
+                                <Text style={[styles.retryText, { color: sheetBg }]}>Retry</Text>
+                            </TouchableOpacity>
+                        </View>
+                    ) : classes.length === 0 ? (
+                        <View style={styles.empty}>
+                            <AppSymbol
+                                name="calendar"
+                                size={36}
+                                tintColor={muted}
+                                fallback={<Ionicons name="calendar-outline" size={36} color={muted} />}
+                            />
+                            <Text style={[styles.emptyTitle, { color: ink }]}>No classes enrolled</Text>
+                            <Text style={[styles.emptyBody, { color: muted }]}>
+                                Enroll in classes to see your schedule
+                            </Text>
+                        </View>
+                    ) : activeTab === 'today' ? (
+                        todaysClasses.length === 0 ? (
+                            <View style={styles.empty}>
+                                <AppSymbol
+                                    name="cup.and.saucer"
+                                    size={36}
+                                    tintColor={muted}
+                                    fallback={<Ionicons name="cafe-outline" size={36} color={muted} />}
+                                />
+                                <Text style={[styles.emptyTitle, { color: ink }]}>No classes today</Text>
+                                <Text style={[styles.emptyBody, { color: muted }]}>Enjoy your free time</Text>
+                            </View>
+                        ) : (
+                            <>
+                                <Text style={[styles.sectionHeader, { color: muted }]}>
+                                    Today · {todaysClasses.length}{' '}
+                                    {todaysClasses.length === 1 ? 'class' : 'classes'}
+                                </Text>
+                                {todaysClasses.map((classItem, idx) =>
+                                    renderEvent(classItem, todayName, idx, {
+                                        isNext: nextClassInfo?.classItem.id === classItem.id,
+                                        showDivider: idx < todaysClasses.length - 1,
+                                    })
+                                )}
+                            </>
+                        )
+                    ) : (
+                        Object.entries(groupedSchedule).map(([day, dayCourses]) => (
+                            <View key={day}>
+                                <View style={styles.dayHeader}>
+                                    <Text style={[styles.sectionHeader, { color: day === todayName ? ink : muted }]}>
+                                        {day === todayName ? `Today · ${day}` : day}
+                                    </Text>
+                                    <Text style={[styles.dayCount, { color: muted }]}>
+                                        {dayCourses.length}
+                                    </Text>
+                                </View>
+                                {dayCourses.map((classItem, idx) =>
+                                    renderEvent(classItem, day, idx, {
+                                        isNext:
+                                            day === todayName &&
+                                            nextClassInfo?.classItem.id === classItem.id,
+                                        showDivider: idx < dayCourses.length - 1,
+                                    })
                                 )}
                             </View>
-                        </View>
-
-                        {/* Text Info */}
-                        <Text style={[styles.pageTitle, { color: colors.text.primary }]}>
-                            {nextClassInfo ? 'Upcoming Class' : 'My Schedule'}
-                        </Text>
-                        {nextClassInfo && (
-                            <Text style={[styles.subTitle, { color: colors.text.secondary }]}>
-                                {nextClassInfo.classItem.course_code} • {nextClassInfo.startLabel}
-                            </Text>
-                        )}
-
-                        {/* Quick Stats Row */}
-                        {!nextClassInfo && (
-                            <View style={styles.statsRow}>
-                                <View style={styles.statItem}>
-                                    <Text style={[styles.statValue, { color: colors.text.primary }]}>{stats.todayCount}</Text>
-                                    <Text style={[styles.statLabel, { color: colors.text.secondary }]}>Today</Text>
-                                </View>
-                                <View style={[styles.statDivider, { backgroundColor: isDark ? colorPalette.grey[700] : colorPalette.grey[300] }]} />
-                                <View style={styles.statItem}>
-                                    <Text style={[styles.statValue, { color: colors.text.primary }]}>{stats.totalWeekly}</Text>
-                                    <Text style={[styles.statLabel, { color: colors.text.secondary }]}>This Week</Text>
-                                </View>
-                                <View style={[styles.statDivider, { backgroundColor: isDark ? colorPalette.grey[700] : colorPalette.grey[300] }]} />
-                                <View style={styles.statItem}>
-                                    <Text style={[styles.statValue, { color: colors.text.primary }]}>{stats.enrolled}</Text>
-                                    <Text style={[styles.statLabel, { color: colors.text.secondary }]}>Enrolled</Text>
-                                </View>
-                            </View>
-                        )}
-                    </View>
-
-                    {/* Tabs */}
-                    <View style={[styles.tabContainer, { backgroundColor: isDark ? colorPalette.grey[900] : colors.white, borderBottomColor: isDark ? colorPalette.grey[800] : colorPalette.grey[200] }]}>
-
-                        <TouchableOpacity
-                            style={[styles.tab, activeTab === 'today' && styles.activeTab]}
-                            onPress={() => setActiveTab('today')}
-                        >
-                            <Text style={[styles.tabText, { color: activeTab === 'today' ? colors.primary : colors.text.tertiary }]}>
-                                Today's Classes
-                            </Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            style={[styles.tab, activeTab === 'week' && styles.activeTab]}
-                            onPress={() => setActiveTab('week')}
-                        >
-                            <Text style={[styles.tabText, { color: activeTab === 'week' ? colors.primary : colors.text.tertiary }]}>
-                                Full Week
-                            </Text>
-                        </TouchableOpacity>
-                    </View>
-
-                    {/* Content */}
-                    <View style={[styles.contentContainer, { paddingBottom: insets.bottom + layout.spacing.xl }]}>
-                        {isInitialLoad && loading ? (
-                            <ScheduleSkeleton />
-                        ) : error ? (
-                            <View style={styles.errorContainer}>
-                                <Ionicons name="alert-circle-outline" size={60} color={colors.error} />
-                                <Text style={[styles.errorText, { color: colors.text.primary }]}>{error}</Text>
-                                <TouchableOpacity
-                                    style={[styles.retryButton, { backgroundColor: colors.primary }]}
-                                    onPress={() => loadSchedule()}
-                                >
-                                    <Text style={styles.retryText}>Retry</Text>
-                                </TouchableOpacity>
-                            </View>
-                        ) : classes.length === 0 ? (
-                            <View style={styles.emptyState}>
-                                <Ionicons name="calendar-outline" size={60} color={colors.text.tertiary} />
-                                <Text style={[styles.emptyStateText, { color: colors.text.secondary }]}>No classes enrolled</Text>
-                                <Text style={[styles.emptyStateSubtext, { color: colors.text.tertiary }]}>Enroll in classes to see your schedule</Text>
-                            </View>
-                        ) : activeTab === 'today' ? (
-
-                            // Today's View
-                            todaysClasses.length === 0 ? (
-                                <View style={styles.emptyState}>
-                                    <Ionicons name="cafe-outline" size={60} color={colors.text.tertiary} />
-                                    <Text style={[styles.emptyStateText, { color: colors.text.secondary }]}>No classes today</Text>
-                                    <Text style={[styles.emptyStateSubtext, { color: colors.text.tertiary }]}>Enjoy your free time!</Text>
-                                </View>
-                            ) : (
-                                todaysClasses.map((classItem, idx) => (
-                                    <View key={`${classItem.id}-${idx}`} style={[styles.card, {
-                                        backgroundColor: isDark ? colorPalette.grey[800] : colors.white,
-                                        borderLeftColor: colorPalette.frozenLake[500],
-                                    }]}>
-                                        <View style={styles.timeColumn}>
-                                            <Ionicons name="time-outline" size={16} color={colors.text.tertiary} />
-                                            <Text style={[styles.timeText, { color: colors.text.primary }]}>
-                                                {classItem.schedule?.replace(/^[A-Za-z]+s?\s/, '')}
-                                            </Text>
-                                        </View>
-                                        <View style={styles.cardInfo}>
-                                            <Text style={[styles.courseCode, { color: colorPalette.frozenLake[500] }]}>{classItem.course_code}</Text>
-                                            <Text style={[styles.courseTitle, { color: colors.text.primary }]}>{classItem.title}</Text>
-                                            {classItem.department && (
-                                                <Text style={[styles.locationText, { color: colors.text.secondary }]}>
-                                                    {classItem.department} • {classItem.level || 'General'}
-                                                </Text>
-                                            )}
-                                        </View>
-                                    </View>
-                                ))
-                            )
-                        ) : (
-                            // Weekly View
-                            Object.entries(groupedSchedule).map(([day, dayCourses]) => {
-                                const isToday = day === todayName;
-                                return (
-                                    <View key={day} style={styles.daySection}>
-                                        <Text style={[styles.dayTitle, { color: isToday ? colorPalette.frozenLake[500] : colors.text.primary }]}>
-                                            {day} {isToday && '(Today)'}
-                                        </Text>
-                                        {dayCourses.map((classItem, idx) => (
-                                            <View key={`${classItem.id}-${idx}`} style={[styles.card, {
-                                                backgroundColor: isDark ? colorPalette.grey[800] : colors.white,
-                                                borderLeftColor: isToday ? colorPalette.frozenLake[500] : colorPalette.grey[300],
-                                            }]}>
-                                                <View style={styles.timeColumn}>
-                                                    <Ionicons name="time" size={14} color={colors.text.tertiary} />
-                                                    <Text style={[styles.timeText, { color: colors.text.secondary }]}>
-                                                        {classItem.schedule?.replace(day + 's ', '').replace(day + ' ', '')}
-                                                    </Text>
-                                                </View>
-                                                <View style={styles.cardInfo}>
-                                                    <Text style={[styles.courseTitle, { color: colors.text.primary }]}>{classItem.course_code}</Text>
-                                                    <Text style={[styles.locationText, { color: colors.text.tertiary }]}>{classItem.title}</Text>
-                                                </View>
-                                            </View>
-                                        ))}
-                                    </View>
-                                );
-                            })
-                        )}
-                    </View>
+                        ))
+                    )}
+                </View>
                 </View>
             </ScrollView>
-
-            {/* 3. Fixed Header Overlay */}
-            <View style={[styles.fixedHeader, { paddingTop: insets.top + layout.spacing.md }]}>
-                <View style={styles.headerContent}>
-                    <TouchableOpacity onPress={onBack} style={styles.backButton}>
-                        <Ionicons name="arrow-back" size={24} color={colors.white} />
-                    </TouchableOpacity>
-                    <Text style={[styles.headerTitle, { color: colors.white }]}>My Schedule</Text>
-                    <View style={{ width: 40 }} />
-                </View>
-            </View>
         </View>
     );
 };
@@ -535,220 +588,219 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
     },
-    headerBackground: {
+    headerSection: {
+        paddingHorizontal: layout.spacing.lg,
+        paddingBottom: layout.spacing.xxl + 12,
+    },
+    headerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        minHeight: 48,
+    },
+    headerSide: {
+        width: 40,
+        height: 40,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    headerCenter: {
+        flex: 1,
+        alignItems: 'center',
+    },
+    headerTitle: {
+        fontSize: 17,
+        fontFamily: 'Montserrat_700Bold',
+        color: '#fff',
+        letterSpacing: -0.2,
+    },
+    headerSubtitle: {
+        marginTop: 2,
+        fontSize: 12,
+        fontFamily: 'Montserrat_500Medium',
+        color: 'rgba(255,255,255,0.55)',
+    },
+    scroll: {
+        flex: 1,
+    },
+    sheet: {
+        marginTop: -35,
+        borderTopLeftRadius: 50,
+        borderTopRightRadius: 50,
+        overflow: 'hidden',
+        paddingTop: layout.spacing.md,
+        paddingBottom: layout.spacing.lg,
+    },
+    nextStrip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: layout.spacing.lg,
+        paddingVertical: layout.spacing.md,
+        gap: layout.spacing.md,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+    },
+    nextStripLeft: {
+        minWidth: 72,
+    },
+    nextStripKicker: {
+        fontSize: 11,
+        fontFamily: 'Montserrat_500Medium',
+    },
+    nextStripCountdown: {
+        marginTop: 2,
+        fontSize: 20,
+        fontFamily: 'Montserrat_700Bold',
+        letterSpacing: -0.5,
+    },
+    nextStripRight: {
+        flex: 1,
+        gap: 2,
+    },
+    nextStripTitle: {
+        fontSize: 15,
+        fontFamily: 'Montserrat_600SemiBold',
+        letterSpacing: -0.2,
+    },
+    nextStripMeta: {
+        fontSize: 12,
+        fontFamily: 'Montserrat_500Medium',
+    },
+    segmentShell: {
+        marginHorizontal: layout.spacing.lg,
+        marginTop: layout.spacing.md,
+        marginBottom: layout.spacing.sm,
+        flexDirection: 'row',
+        borderRadius: 999,
+        padding: 2,
+        height: 44,
+        position: 'relative',
+    },
+    segmentChip: {
         position: 'absolute',
-        top: 0,
+        top: 2,
+        bottom: 2,
         left: 0,
-        right: 0,
+        borderRadius: 999,
         zIndex: 0,
     },
-    fixedHeader: {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        zIndex: 10,
-        paddingHorizontal: layout.spacing.xl,
+    segmentItem: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 1,
     },
-    headerContent: {
+    segmentLabel: {
+        fontSize: 13,
+        letterSpacing: -0.1,
+    },
+    list: {
+        paddingTop: layout.spacing.sm,
+    },
+    sectionHeader: {
+        fontSize: 13,
+        fontFamily: 'Montserrat_600SemiBold',
+        letterSpacing: 0.2,
+        textTransform: 'uppercase',
+        paddingHorizontal: layout.spacing.lg,
+        paddingTop: layout.spacing.md,
+        paddingBottom: layout.spacing.sm,
+    },
+    dayHeader: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        height: 44,
+        paddingRight: layout.spacing.lg,
     },
-    backButton: {
-        width: 40,
-        height: 40,
-        justifyContent: 'center',
+    dayCount: {
+        fontSize: 13,
+        fontFamily: 'Montserrat_500Medium',
+        paddingTop: layout.spacing.md,
+    },
+    eventRow: {
+        flexDirection: 'row',
         alignItems: 'flex-start',
-    },
-    headerTitle: {
-        fontSize: 18,
-        fontFamily: 'Montserrat_700Bold',
-        textAlign: 'center',
-        flex: 1,
-    },
-    scrollView: {
-        flex: 1,
-        zIndex: 1,
-    },
-    scrollContent: {
-        flexGrow: 1,
-    },
-    whiteSheet: {
-        borderTopLeftRadius: 40,
-        borderTopRightRadius: 40,
-        overflow: 'visible',
-    },
-    overviewHeader: {
-        alignItems: 'center',
-        marginTop: -60,
-        marginBottom: layout.spacing.lg,
-    },
-    circleContainer: {
-        width: 120,
-        height: 120,
-        borderRadius: 60,
-        borderWidth: 6,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: layout.spacing.md,
-    },
-    circleContent: {
-        width: '100%',
-        height: '100%',
-        borderRadius: 60,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    countdownValue: {
-        fontSize: 28,
-        fontFamily: 'Montserrat_700Bold',
-        marginBottom: -4,
-    },
-    countdownLabel: {
-        fontSize: 12,
-        fontFamily: 'Montserrat_500Medium',
-    },
-    pageTitle: {
-        fontSize: 22,
-        fontFamily: 'Montserrat_700Bold',
-        marginBottom: 4,
-        textAlign: 'center',
-    },
-    subTitle: {
-        fontSize: 16,
-        fontFamily: 'Montserrat_500Medium',
-        textAlign: 'center',
-    },
-    statsRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-around',
-        alignItems: 'center',
-        width: '100%',
-        paddingHorizontal: layout.spacing.xxl,
-        marginTop: layout.spacing.sm,
-    },
-    statItem: {
-        alignItems: 'center',
-    },
-    statValue: {
-        fontSize: 18,
-        fontFamily: 'Montserrat_700Bold',
-        marginBottom: 2,
-    },
-    statLabel: {
-        fontSize: 12,
-        fontFamily: 'Montserrat_500Medium',
-    },
-    statDivider: {
-        width: 1,
-        height: 20,
-    },
-    tabContainer: {
-        flexDirection: 'row',
-        borderBottomWidth: 1,
-        paddingHorizontal: layout.spacing.xl,
-        marginBottom: layout.spacing.lg,
-    },
-    tab: {
-        flex: 1,
         paddingVertical: layout.spacing.md,
-        alignItems: 'center',
-        borderBottomWidth: 2,
-        borderBottomColor: 'transparent',
+        paddingRight: layout.spacing.lg,
+        paddingLeft: layout.spacing.lg,
+        gap: 12,
     },
-    activeTab: {
-        borderBottomColor: colorPalette.frozenLake[500],
+    timeCol: {
+        width: TIME_COL,
+        paddingTop: 2,
     },
-    tabText: {
-        fontSize: 14,
+    timeStart: {
+        fontSize: 13,
         fontFamily: 'Montserrat_600SemiBold',
+        letterSpacing: -0.2,
     },
-    contentContainer: {
-        paddingHorizontal: layout.spacing.xl,
-    },
-    card: {
-        flexDirection: 'row',
-        padding: layout.spacing.md,
-        borderRadius: layout.borderRadius.lg,
-        marginBottom: layout.spacing.md,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 8,
-        elevation: 2,
-        borderLeftWidth: 4,
-        alignItems: 'flex-start',
-    },
-    timeColumn: {
-        marginRight: layout.spacing.lg,
-        alignItems: 'center',
-        minWidth: 60,
-    },
-    timeText: {
+    timeEnd: {
+        marginTop: 2,
         fontSize: 12,
-        fontFamily: 'Montserrat_600SemiBold',
-        marginTop: 4,
-        textAlign: 'center',
+        fontFamily: 'Montserrat_400Regular',
     },
-    cardInfo: {
-        flex: 1,
-    },
-    courseCode: {
-        fontSize: 10,
-        fontFamily: 'Montserrat_700Bold',
-        marginBottom: 2,
-    },
-    courseTitle: {
-        fontSize: 16,
-        fontFamily: 'Montserrat_600SemiBold',
-    },
-    locationText: {
-        fontSize: 12,
-        fontFamily: 'Montserrat_500Medium',
+    accentBar: {
+        width: 3,
+        borderRadius: 2,
+        alignSelf: 'stretch',
+        minHeight: 36,
         marginTop: 2,
     },
-    emptyState: {
-        alignItems: 'center',
-        paddingVertical: 40,
-        gap: layout.spacing.sm,
+    eventMain: {
+        flex: 1,
+        gap: 4,
+        paddingTop: 1,
     },
-    emptyStateText: {
-        fontSize: 18,
+    eventTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        gap: 8,
+    },
+    eventTitle: {
+        flex: 1,
+        fontSize: 16,
         fontFamily: 'Montserrat_600SemiBold',
+        letterSpacing: -0.2,
+        lineHeight: 22,
     },
-    emptyStateSubtext: {
-        fontSize: 14,
-    },
-    daySection: {
-        marginBottom: layout.spacing.lg,
-    },
-    dayTitle: {
-        fontSize: 16,
+    nextLabel: {
+        fontSize: 11,
         fontFamily: 'Montserrat_700Bold',
-        marginBottom: layout.spacing.md,
-        marginLeft: 4,
+        letterSpacing: 0.4,
+        textTransform: 'uppercase',
+        marginTop: 3,
     },
-    errorContainer: {
+    eventMeta: {
+        fontSize: 13,
+        fontFamily: 'Montserrat_400Regular',
+    },
+    skelBlock: {
+        borderRadius: 6,
+    },
+    empty: {
         alignItems: 'center',
-        paddingVertical: 40,
+        paddingVertical: 56,
+        paddingHorizontal: layout.spacing.xl,
         gap: layout.spacing.sm,
     },
-    errorText: {
+    emptyTitle: {
         fontSize: 16,
-        fontFamily: 'Montserrat_500Medium',
+        fontFamily: 'Montserrat_600SemiBold',
         textAlign: 'center',
     },
-    retryButton: {
-        paddingHorizontal: layout.spacing.xl,
-        paddingVertical: layout.spacing.md,
-        borderRadius: layout.borderRadius.md,
+    emptyBody: {
+        fontSize: 14,
+        fontFamily: 'Montserrat_400Regular',
+        textAlign: 'center',
+    },
+    retry: {
         marginTop: layout.spacing.sm,
+        paddingHorizontal: layout.spacing.xl,
+        paddingVertical: 12,
+        borderRadius: 999,
+        minWidth: 120,
+        alignItems: 'center',
     },
     retryText: {
-        color: '#FFFFFF',
         fontFamily: 'Montserrat_600SemiBold',
-        fontSize: 16,
+        fontSize: 14,
     },
 });

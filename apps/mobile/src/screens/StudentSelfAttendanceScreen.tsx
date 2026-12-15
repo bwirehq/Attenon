@@ -14,9 +14,19 @@ import { useTheme } from '../theme/useTheme';
 import { colorPalette } from '../theme/colors';
 import { layout } from '../theme/layout';
 import { AttendanceApi } from '../services/attendance-api';
-import { Camera, useCameraDevice, useCameraPermission, useFrameProcessor } from 'react-native-vision-camera';
+import {
+    Camera,
+    useCameraPermission,
+    useFrameProcessor,
+    type CameraRuntimeError,
+} from 'react-native-vision-camera';
 import { useFaceDetector } from 'react-native-vision-camera-face-detector';
+import { useAttendanceCameraDevice } from '../hooks/useAttendanceCameraDevice';
 import { useFaceValidation } from '../hooks/useFaceValidation';
+import {
+    captureAttendancePhoto,
+    isBenignSimulatorCameraError,
+} from '../utils/captureAttendancePhoto';
 import { Worklets } from 'react-native-worklets-core';
 
 interface StudentSelfAttendanceScreenProps {
@@ -42,7 +52,7 @@ export const StudentSelfAttendanceScreen = ({
     const [capturedImage, setCapturedImage] = useState<string | null>(null);
 
     // Vision Camera Setup
-    const device = useCameraDevice('front');
+    const device = useAttendanceCameraDevice();
     const { hasPermission, requestPermission } = useCameraPermission();
     const camera = useRef<Camera>(null);
 
@@ -93,13 +103,17 @@ export const StudentSelfAttendanceScreen = ({
 
     // No auto-redirect - user taps Continue button
 
+    const handleCameraError = (err: CameraRuntimeError) => {
+        if (isBenignSimulatorCameraError(err)) return;
+        console.warn('[SelfAttendance] Camera error:', err);
+        setErrorMessage(err.message || 'Camera error');
+        setState('error');
+    };
+
     const handleCapture = async () => {
         if (!camera.current || state !== 'camera') return;
         try {
-            const photo = await camera.current.takePhoto({
-                flash: 'off',
-                enableShutterSound: false,
-            });
+            const photo = await captureAttendancePhoto(camera.current);
             setCapturedImage(`file://${photo.path}`);
         } catch (err) {
             console.error('Capture error:', err);
@@ -291,7 +305,9 @@ export const StudentSelfAttendanceScreen = ({
                                 isActive={state === 'camera' && !capturedImage}
                                 ref={camera}
                                 photo={true}
+                                video
                                 frameProcessor={frameProcessor}
+                                onError={handleCameraError}
                             />
                         ) : (
                             <View style={styles.permissionContainer}>

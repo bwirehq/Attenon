@@ -1,31 +1,48 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, useWindowDimensions, RefreshControl, LayoutAnimation, Platform, UIManager } from 'react-native';
+import React, { useState, useEffect, useRef } from 'react';
+import {
+    View,
+    Text,
+    StyleSheet,
+    TouchableOpacity,
+    ScrollView,
+    RefreshControl,
+    LayoutAnimation,
+    Platform,
+    UIManager,
+    Animated,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { AppSymbol } from '../components/AppSymbol';
 import { StudentListScreen } from './StudentListScreen';
 import { InstructorCoursesScreen } from './InstructorCoursesScreen';
-import { InstructorScheduleScreen } from './InstructorScheduleScreen';
 import { InstructorStudentDetailsScreen } from './InstructorStudentDetailsScreen';
-import { InstructorSettingsScreen } from './InstructorSettingsScreen';
 import { TakeAttendanceScreen } from './TakeAttendanceScreen';
 import { AttendanceMonitorScreen } from './AttendanceMonitorScreen';
 import { AttendanceSummaryScreen } from './AttendanceSummaryScreen';
-import { InstructorAttendanceHistoryScreen } from './InstructorAttendanceHistoryScreen';
 import { useTheme } from '../theme/useTheme';
 import { colorPalette } from '../theme/colors';
 import { layout } from '../theme/layout';
+import { brandAccent } from '../theme/status';
 import { getCurrentUser } from '../services/session';
-import { getInstructorStats, getInstructorRecentSessions, InstructorStats, RecentSession } from '../services/instructor-data';
+import {
+    getInstructorStats,
+    getInstructorRecentSessions,
+    InstructorStats,
+    RecentSession,
+} from '../services/instructor-data';
 import { supabase, type Profile } from '../lib/supabase';
 import { useActiveSession } from '../hooks/useActiveSession';
 import { useNotifications } from '../hooks/useNotifications';
 import { AttendanceApi } from '../services/attendance-api';
 
-const GRID_GAP = layout.spacing.md;
-
 interface InstructorDashboardProps {
+    isActive?: boolean;
     onNavigateToNotifications?: () => void;
-    onNavigateToLiveSession?: () => void;
+    onNavigateToSchedule?: () => void;
+    onNavigateToHistory?: () => void;
+    onNavigateToSettings?: () => void;
+    onCoverShell?: (covered: boolean) => void;
 }
 
 if (Platform.OS === 'android') {
@@ -34,37 +51,60 @@ if (Platform.OS === 'android') {
     }
 }
 
+type NavItem = {
+    id: string;
+    symbol: string;
+    ionicon: keyof typeof Ionicons.glyphMap;
+    label: string;
+    hint: string;
+    onPress: () => void;
+};
+
 export const InstructorDashboard = ({
+    isActive = true,
     onNavigateToNotifications,
-    onNavigateToLiveSession
+    onNavigateToSchedule,
+    onNavigateToHistory,
+    onNavigateToSettings,
+    onCoverShell,
 }: InstructorDashboardProps) => {
     const { colors, isDark } = useTheme();
     const insets = useSafeAreaInsets();
-    const { width: SCREEN_WIDTH } = useWindowDimensions();
+    const sheetAnim = useRef(new Animated.Value(0)).current;
+    const livePulse = useRef(new Animated.Value(1)).current;
+    const shimmerAnimation = useRef(new Animated.Value(0)).current;
 
-    // State
     const [showStudentList, setShowStudentList] = useState(false);
     const [showMyCourses, setShowMyCourses] = useState(false);
-    const [showSchedule, setShowSchedule] = useState(false);
     const [userProfile, setUserProfile] = useState<Profile | null>(null);
-    const [stats, setStats] = useState<InstructorStats>({ todayClasses: 0, totalStudents: 0, activeCourses: 0 });
+    const [stats, setStats] = useState<InstructorStats>({
+        todayClasses: 0,
+        totalStudents: 0,
+        activeCourses: 0,
+    });
     const [recentSessions, setRecentSessions] = useState<RecentSession[]>([]);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
 
     const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
-    const [showSettings, setShowSettings] = useState(false);
     const [showTakeAttendance, setShowTakeAttendance] = useState(false);
     const [showMonitor, setShowMonitor] = useState(false);
     const [showSummary, setShowSummary] = useState(false);
     const [completedSessionId, setCompletedSessionId] = useState<string | null>(null);
-    const [showHistory, setShowHistory] = useState(false);
 
-    // Active session subscription (Supabase Realtime - no polling)
-    const { activeSession, activeSessions, formatTimeRemaining, timeRemaining, timeRemainingMap, sessionExpired, clearExpiredSession } = useActiveSession(userProfile?.id || null);
-    const [selectedSessionForMonitor, setSelectedSessionForMonitor] = useState<string | null>(null);
+    const {
+        activeSession,
+        activeSessions,
+        loading: activeSessionsLoading,
+        formatTimeRemaining,
+        timeRemainingMap,
+        sessionExpired,
+        clearExpiredSession,
+    } = useActiveSession(userProfile?.id || null);
+    const [selectedSessionForMonitor, setSelectedSessionForMonitor] = useState<string | null>(
+        null
+    );
 
-    // Real notifications (Supabase Realtime)
     const { unreadCount: notificationCount } = useNotifications(userProfile?.id || null);
 
     const animateNav = (action: () => void) => {
@@ -83,7 +123,7 @@ export const InstructorDashboard = ({
             if (profile) {
                 const [newStats, sessions] = await Promise.all([
                     getInstructorStats(profile.id),
-                    getInstructorRecentSessions(profile.id)
+                    getInstructorRecentSessions(profile.id),
                 ]);
                 setStats(newStats);
                 setRecentSessions(sessions);
@@ -101,27 +141,73 @@ export const InstructorDashboard = ({
     }, []);
 
     useEffect(() => {
-        // Auto-redirect to summary when session expires (no matter which screen instructor is on)
+        Animated.timing(sheetAnim, {
+            toValue: 1,
+            duration: 420,
+            useNativeDriver: true,
+        }).start();
+    }, [sheetAnim]);
+
+    useEffect(() => {
+        const pulse = Animated.loop(
+            Animated.sequence([
+                Animated.timing(livePulse, {
+                    toValue: 0.35,
+                    duration: 900,
+                    useNativeDriver: true,
+                }),
+                Animated.timing(livePulse, {
+                    toValue: 1,
+                    duration: 900,
+                    useNativeDriver: true,
+                }),
+            ])
+        );
+        pulse.start();
+        return () => pulse.stop();
+    }, [livePulse]);
+
+    useEffect(() => {
+        const shimmer = Animated.loop(
+            Animated.sequence([
+                Animated.timing(shimmerAnimation, {
+                    toValue: 1,
+                    duration: 1400,
+                    useNativeDriver: true,
+                }),
+                Animated.timing(shimmerAnimation, {
+                    toValue: 0,
+                    duration: 1400,
+                    useNativeDriver: true,
+                }),
+            ])
+        );
+        shimmer.start();
+        return () => shimmer.stop();
+    }, [shimmerAnimation]);
+
+    useEffect(() => {
         if (sessionExpired && !showSummary) {
             const sessionIdToComplete = sessionExpired;
 
             const handleExpiry = async () => {
                 try {
-                    console.log('[Dashboard] Session expired, redirecting to summary:', sessionIdToComplete);
+                    console.log(
+                        '[Dashboard] Session expired, redirecting to summary:',
+                        sessionIdToComplete
+                    );
 
-                    // Get session info before closing
                     const { data: sessionData } = await supabase
                         .from('attendance_sessions')
                         .select('class_id')
                         .eq('id', sessionIdToComplete)
                         .single();
 
-                    // Close the session if not already closed
                     const { error: updateError } = await supabase
                         .from('attendance_sessions')
                         .update({
                             is_active: false,
-                            ended_at: new Date().toISOString()
+                            ended_at: new Date().toISOString(),
                         })
                         .eq('id', sessionIdToComplete)
                         .eq('is_active', true);
@@ -130,7 +216,6 @@ export const InstructorDashboard = ({
                         console.error('[Dashboard] Error updating session:', updateError);
                     }
 
-                    // Mark all students who didn't attend as absent
                     if (sessionData?.class_id) {
                         const absentCount = await AttendanceApi.markAbsentStudents(
                             sessionIdToComplete,
@@ -139,24 +224,17 @@ export const InstructorDashboard = ({
                         console.log(`[Dashboard] Marked ${absentCount} students as absent`);
                     }
 
-                    // Small delay for UI to update
-                    await new Promise(resolve => setTimeout(resolve, 500));
+                    await new Promise((resolve) => setTimeout(resolve, 500));
 
-                    // Clear the expired session flag
                     clearExpiredSession();
 
-                    // Redirect to summary
                     animateNav(() => {
                         setCompletedSessionId(sessionIdToComplete);
                         setShowSummary(true);
-                        // Close any other screens
                         setShowTakeAttendance(false);
                         setShowMonitor(false);
-                        setShowSettings(false);
                         setShowMyCourses(false);
-                        setShowSchedule(false);
                         setShowStudentList(false);
-                        setShowHistory(false);
                     });
                 } catch (error) {
                     console.error('[Dashboard] Error handling session expiry:', error);
@@ -171,13 +249,18 @@ export const InstructorDashboard = ({
         initializeDashboard(true);
     };
 
-    // If an active session is detected, offer to go to Live Session screen
+    const shellCovered =
+        !!selectedStudentId ||
+        showStudentList ||
+        showMyCourses ||
+        showTakeAttendance ||
+        showMonitor ||
+        (showSummary && !!completedSessionId);
+
     useEffect(() => {
-        if (activeSession && !showTakeAttendance && !showSettings && !showStudentList && !showMyCourses && !showSchedule) {
-            // We could auto-navigate, but for now we'll just let the UI handle it via a banner or similar
-            // Actually, the user asked for redirect after creation, but also "live" session visibility.
-        }
-    }, [activeSession]);
+        onCoverShell?.(isActive && shellCovered);
+        return () => onCoverShell?.(false);
+    }, [isActive, shellCovered, onCoverShell]);
 
     if (selectedStudentId) {
         return (
@@ -188,41 +271,19 @@ export const InstructorDashboard = ({
         );
     }
 
-    if (showSettings) {
-        return (
-            <InstructorSettingsScreen
-                onBack={() => animateNav(() => setShowSettings(false))}
-                onLogout={() => { }}
-            />
-        );
-    }
-
     if (showStudentList) {
         return (
             <StudentListScreen
                 onBack={() => animateNav(() => setShowStudentList(false))}
-                onSelectStudent={(student) => animateNav(() => setSelectedStudentId(student.id))}
+                onSelectStudent={(student) =>
+                    animateNav(() => setSelectedStudentId(student.id))
+                }
             />
         );
     }
     if (showMyCourses) {
-        return <InstructorCoursesScreen onBack={() => animateNav(() => setShowMyCourses(false))} />;
-    }
-
-    if (showSchedule) {
-        return <InstructorScheduleScreen onBack={() => animateNav(() => setShowSchedule(false))} />;
-    }
-
-    if (showHistory) {
         return (
-            <InstructorAttendanceHistoryScreen
-                onBack={() => animateNav(() => setShowHistory(false))}
-                onViewSummary={(sessionId) => animateNav(() => {
-                    setShowHistory(false);
-                    setCompletedSessionId(sessionId);
-                    setShowSummary(true);
-                })}
-            />
+            <InstructorCoursesScreen onBack={() => animateNav(() => setShowMyCourses(false))} />
         );
     }
 
@@ -235,12 +296,10 @@ export const InstructorDashboard = ({
                     console.log('Start manual attendance for course:', courseId);
                 }}
                 onStartAutomatic={async (courseId, duration) => {
-                    // Call the backend API to start the session
-                    const { AttendanceApi } = await import('../services/attendance-api');
-                    const result = await AttendanceApi.startSession(courseId, duration);
+                    const { AttendanceApi: Api } = await import('../services/attendance-api');
+                    const result = await Api.startSession(courseId, duration);
                     if (result.success) {
                         console.log('Session started:', result.session_id);
-                        // Show monitor screen
                         animateNav(() => {
                             setShowTakeAttendance(false);
                             setShowMonitor(true);
@@ -259,24 +318,83 @@ export const InstructorDashboard = ({
         return (
             <AttendanceSummaryScreen
                 sessionId={completedSessionId}
-                onContinue={() => animateNav(() => {
-                    setShowSummary(false);
-                    setCompletedSessionId(null);
-                })}
-                onTakeAnother={() => animateNav(() => {
-                    setShowSummary(false);
-                    setCompletedSessionId(null);
-                    setShowTakeAttendance(true);
-                })}
+                onContinue={() =>
+                    animateNav(() => {
+                        setShowSummary(false);
+                        setCompletedSessionId(null);
+                    })
+                }
+                onTakeAnother={() =>
+                    animateNav(() => {
+                        setShowSummary(false);
+                        setCompletedSessionId(null);
+                        setShowTakeAttendance(true);
+                    })
+                }
             />
         );
     }
 
     if (showMonitor) {
-        // Find the session to monitor (selected one or first available)
         const sessionToMonitor = selectedSessionForMonitor
-            ? activeSessions.find(s => s.id === selectedSessionForMonitor)
+            ? activeSessions.find((s) => s.id === selectedSessionForMonitor)
             : activeSession;
+
+        if (!sessionToMonitor) {
+            if (selectedSessionForMonitor && !activeSessionsLoading) {
+                return (
+                    <AttendanceSummaryScreen
+                        sessionId={selectedSessionForMonitor}
+                        onContinue={() =>
+                            animateNav(() => {
+                                setShowMonitor(false);
+                                setSelectedSessionForMonitor(null);
+                            })
+                        }
+                        onTakeAnother={() =>
+                            animateNav(() => {
+                                setShowMonitor(false);
+                                setSelectedSessionForMonitor(null);
+                                setShowTakeAttendance(true);
+                            })
+                        }
+                    />
+                );
+            }
+
+            return (
+                <View
+                    style={[
+                        styles.container,
+                        {
+                            backgroundColor: colors.background,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: layout.spacing.xl,
+                        },
+                    ]}
+                >
+                    <Text style={{ color: colors.text.primary, marginBottom: layout.spacing.lg }}>
+                        {activeSessionsLoading
+                            ? 'Loading attendance session…'
+                            : 'This attendance session is no longer active.'}
+                    </Text>
+                    <TouchableOpacity
+                        onPress={() =>
+                            animateNav(() => {
+                                setShowMonitor(false);
+                                setSelectedSessionForMonitor(null);
+                            })
+                        }
+                        activeOpacity={0.8}
+                    >
+                        <Text style={{ color: colors.primary, fontWeight: '600' }}>
+                            Back to dashboard
+                        </Text>
+                    </TouchableOpacity>
+                </View>
+            );
+        }
 
         if (sessionToMonitor) {
             return (
@@ -286,10 +404,12 @@ export const InstructorDashboard = ({
                     courseCode={sessionToMonitor.course_code || 'N/A'}
                     duration={sessionToMonitor.duration_minutes}
                     expiresAt={sessionToMonitor.expires_at}
-                    onBack={() => animateNav(() => {
-                        setShowMonitor(false);
-                        setSelectedSessionForMonitor(null);
-                    })}
+                    onBack={() =>
+                        animateNav(() => {
+                            setShowMonitor(false);
+                            setSelectedSessionForMonitor(null);
+                        })
+                    }
                     onSessionExpired={(sessionId) => {
                         animateNav(() => {
                             setShowMonitor(false);
@@ -305,7 +425,12 @@ export const InstructorDashboard = ({
 
     const formatDate = (dateString: string): string => {
         const date = new Date(dateString);
-        return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        return date.toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        });
     };
 
     const getGreeting = () => {
@@ -315,249 +440,209 @@ export const InstructorDashboard = ({
         return 'Good Evening';
     };
 
-    const displayName = userProfile?.full_name || 'Instructor';
+    const getFirstName = (fullName: string | null | undefined): string => {
+        if (!fullName) return 'Instructor';
+        const name = fullName.trim().split(/\s+/)[0] || 'Instructor';
+        return name.charAt(0).toUpperCase() + name.slice(1).toLowerCase();
+    };
 
-    const menuItems: Array<{
-        id: string;
-        icon: string;
-        label: string;
-        onPress: () => void;
-        color?: 'frozenLake' | 'inkBlack' | 'yellowGreen' | null;
-    }> = [
-            { id: '1', icon: 'scan-outline', label: 'Take Attendance', onPress: () => animateNav(() => setShowTakeAttendance(true)), color: 'frozenLake' },
-            { id: '2', icon: 'bar-chart-outline', label: 'Reports', onPress: () => { }, color: 'inkBlack' },
-            { id: '3', icon: 'people-outline', label: 'Student List', onPress: () => animateNav(() => setShowStudentList(true)), color: 'frozenLake' },
-            { id: '4', icon: 'library-outline', label: 'My Courses', onPress: () => animateNav(() => setShowMyCourses(true)) },
-            { id: '5', icon: 'time-outline', label: 'History', onPress: () => animateNav(() => setShowHistory(true)), color: 'frozenLake' },
-            { id: '7', icon: 'calendar-outline', label: 'Schedule', onPress: () => animateNav(() => setShowSchedule(true)), color: 'inkBlack' },
-            { id: '6', icon: 'settings-outline', label: 'Settings', onPress: () => animateNav(() => setShowSettings(true)) },
-            { id: '9', icon: 'help-circle-outline', label: 'Support', onPress: () => { }, color: 'frozenLake' },
-        ];
+    const displayName = getFirstName(userProfile?.full_name);
+    const accent = isDark ? brandAccent.dark : brandAccent.light;
+    const sheetBg = isDark ? colorPalette.grey[900] : colors.white;
+    const pageFill = sheetBg;
+    const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
+    const iconWell = isDark ? colorPalette.grey[800] : colorPalette.grey[50];
+    const visibleLiveSessions = activeSessions.filter(
+        (session) => (timeRemainingMap[session.id] || 0) > 0
+    );
+    const hasLive = visibleLiveSessions.length > 0;
 
+    const shimmerOpacity = shimmerAnimation.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0.35, 0.7],
+    });
 
-    // Calculate button size based on current screen width
-    const SCREEN_PADDING = layout.spacing.xl;
-    const BUTTON_SIZE = (SCREEN_WIDTH - (SCREEN_PADDING * 2) - (GRID_GAP * 2)) / 3;
-    const iconSize = 28;
+    const navItems: NavItem[] = [
+        {
+            id: 'students',
+            symbol: 'person.2',
+            ionicon: 'people-outline',
+            label: 'Students',
+            hint: 'Roster & profiles',
+            onPress: () => animateNav(() => setShowStudentList(true)),
+        },
+        {
+            id: 'courses',
+            symbol: 'books.vertical',
+            ionicon: 'library-outline',
+            label: 'Courses',
+            hint: 'Your classes',
+            onPress: () => animateNav(() => setShowMyCourses(true)),
+        },
+        {
+            id: 'schedule',
+            symbol: 'calendar',
+            ionicon: 'calendar-outline',
+            label: 'Schedule',
+            hint: 'Week ahead',
+            onPress: () => onNavigateToSchedule?.(),
+        },
+        {
+            id: 'settings',
+            symbol: 'gearshape',
+            ionicon: 'settings-outline',
+            label: 'Settings',
+            hint: 'Account & app',
+            onPress: () => onNavigateToSettings?.(),
+        },
+    ];
 
-    const renderMenuItem = (item: typeof menuItems[0]) => {
-        const getColorPalette = (colorName: string | null | undefined) => {
-            if (!colorName) return null;
-            return colorPalette[colorName as keyof typeof colorPalette];
-        };
+    const openRecentSession = (session: RecentSession) => {
+        if (session.is_active) {
+            setSelectedSessionForMonitor(session.id);
+            animateNav(() => setShowMonitor(true));
+            return;
+        }
+        animateNav(() => {
+            setCompletedSessionId(session.id);
+            setShowSummary(true);
+        });
+    };
 
-        const itemColor = getColorPalette(item.color ?? null);
-        const hasColor = itemColor !== null;
-
-        return (
-            <TouchableOpacity
-                key={item.id}
-                style={[
-                    styles.menuButton,
-                    {
-                        backgroundColor: hasColor
-                            ? (isDark ? itemColor[900] : itemColor[100])
-                            : (isDark ? colorPalette.grey[100] : colors.text.primary),
-                        width: BUTTON_SIZE,
-                        height: BUTTON_SIZE,
-                        minHeight: 100,
-                    }
-                ]}
-                onPress={item.onPress}
-                activeOpacity={0.8}
-            >
-                <View style={styles.iconContainer}>
-                    <Ionicons
-                        name={item.icon as any}
-                        size={iconSize}
-                        color={hasColor
-                            ? (isDark ? itemColor[300] : itemColor[600])
-                            : (isDark ? colors.black : colors.white)
-                        }
-                    />
-                </View>
-                <Text
-                    style={[
-                        styles.menuButtonText,
-                        {
-                            color: hasColor
-                                ? (isDark ? itemColor[100] : itemColor[900])
-                                : (isDark ? colors.black : colors.white),
-                        }
-                    ]}
-                    numberOfLines={2}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.8}
-                >
-                    {item.label}
-                </Text>
-            </TouchableOpacity>
-        );
+    const sheetStyle = {
+        opacity: sheetAnim,
+        transform: [
+            {
+                translateY: sheetAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [36, 0],
+                }),
+            },
+        ],
     };
 
     return (
-        <ScrollView
-            style={[styles.container, { backgroundColor: colors.black }]}
-            contentContainerStyle={{ flexGrow: 1 }}
-            showsVerticalScrollIndicator={false}
-            refreshControl={
-                <RefreshControl
-                    refreshing={refreshing}
-                    onRefresh={onRefresh}
-                    colors={[colors.primary]}
-                    tintColor={colors.white}
-                />
-            }
-        >
-            {/* Header Section */}
-            <View
-                style={[
-                    styles.headerSection,
-                    {
-                        backgroundColor: colors.black,
-                        paddingTop: insets.top + layout.spacing.md,
-                    },
-                ]}
+        <View style={[styles.container, { backgroundColor: pageFill }]}>
+            <ScrollView
+                style={[styles.scrollView, { backgroundColor: colors.black }]}
+                contentContainerStyle={{
+                    flexGrow: 1,
+                    paddingBottom: 110 + insets.bottom,
+                }}
+                showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={onRefresh}
+                        colors={[colors.primary]}
+                        tintColor={colors.white}
+                    />
+                }
             >
-                <View style={styles.headerContent}>
-                    <View style={styles.headerLeft}>
-                        <View style={styles.greetingRow}>
-                            <Text style={[styles.greeting, { color: colors.white }]}>
-                                {getGreeting()}
-                            </Text>
+                <View
+                    style={[
+                        styles.headerSection,
+                        {
+                            backgroundColor: colors.black,
+                            paddingTop: insets.top + layout.spacing.md,
+                        },
+                    ]}
+                >
+                    <View style={styles.headerContent}>
+                        <View style={styles.headerLeft}>
+                            <Text style={styles.greeting}>{getGreeting()}</Text>
+                            {loading ? (
+                                <Animated.View
+                                    style={[styles.nameSkeleton, { opacity: shimmerOpacity }]}
+                                />
+                            ) : (
+                                <Text style={styles.name} numberOfLines={1}>
+                                    {displayName}
+                                </Text>
+                            )}
                         </View>
-                        {loading ? (
-                            <View style={{
-                                width: 180,
-                                height: 32,
-                                backgroundColor: 'rgba(255,255,255,0.2)',
-                                borderRadius: 8,
-                                marginTop: 4
-                            }} />
-                        ) : (
-                            <Text style={[styles.name, { color: colors.white }]} numberOfLines={1}>
-                                {displayName}
-                            </Text>
-                        )}
-                    </View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                        <TouchableOpacity
-                            style={{
-                                width: 40, height: 40,
-                                justifyContent: 'center', alignItems: 'center',
-                                backgroundColor: 'rgba(255,255,255,0.15)',
-                                borderRadius: 12
-                            }}
-                            onPress={() => animateNav(() => setShowSettings(true))}
-                            activeOpacity={0.7}
-                        >
-                            <Ionicons name="settings-outline" size={20} color={colors.white} />
-                        </TouchableOpacity>
 
                         <TouchableOpacity
                             style={styles.notificationButton}
                             onPress={() => onNavigateToNotifications?.()}
                             activeOpacity={0.7}
                         >
-                            <Ionicons
-                                name="notifications-outline"
-                                size={24}
-                                color={colors.white}
+                            <AppSymbol
+                                name="bell"
+                                size={22}
+                                tintColor="#FFFFFF"
+                                weight="medium"
+                                fallback={
+                                    <Ionicons
+                                        name="notifications-outline"
+                                        size={22}
+                                        color={colors.white}
+                                    />
+                                }
                             />
-                            {notificationCount > 0 && (
-                                <View style={[styles.notificationBadge, { backgroundColor: '#EF4444', borderColor: isDark ? colorPalette.grey[900] : colors.primary }]}>
-                                    <Text style={[styles.badgeText, { color: colors.white }]}>{notificationCount}</Text>
+                            {notificationCount > 0 ? (
+                                <View
+                                    style={[
+                                        styles.notificationBadge,
+                                        {
+                                            backgroundColor: '#EF4444',
+                                            borderColor: colors.black,
+                                        },
+                                    ]}
+                                >
+                                    <Text style={styles.badgeText}>
+                                        {notificationCount > 99 ? '99+' : notificationCount}
+                                    </Text>
                                 </View>
-                            )}
+                            ) : null}
                         </TouchableOpacity>
                     </View>
+
+                    {loading ? (
+                        <View style={styles.headerStats}>
+                            <Animated.View
+                                style={[styles.sideStatSkeleton, { opacity: shimmerOpacity }]}
+                            />
+                            <Animated.View
+                                style={[styles.todaySkeleton, { opacity: shimmerOpacity }]}
+                            />
+                            <Animated.View
+                                style={[styles.sideStatSkeleton, { opacity: shimmerOpacity }]}
+                            />
+                        </View>
+                    ) : (
+                        <View style={styles.headerStats}>
+                            <View style={styles.sideStat}>
+                                <Text style={styles.sideStatValue}>{stats.totalStudents}</Text>
+                                <Text style={styles.sideStatLabel}>Students</Text>
+                            </View>
+
+                            <View style={styles.todayHero}>
+                                <Text style={styles.todayValue}>{stats.todayClasses}</Text>
+                                <Text style={styles.todayLabel}>Today</Text>
+                            </View>
+
+                            <View style={styles.sideStat}>
+                                <Text style={styles.sideStatValue}>{stats.activeCourses}</Text>
+                                <Text style={styles.sideStatLabel}>Courses</Text>
+                            </View>
+                        </View>
+                    )}
                 </View>
 
-
-                {/* Stats Section */}
-                {loading ? (
-                    <View style={styles.headerStatsPlaceholder}>
-                        <View style={[styles.placeholderLine, { width: '80%' }]} />
-                        <View style={[styles.placeholderLine, { width: '60%' }]} />
-                    </View>
-                ) : (
-                    <View style={styles.headerStats}>
-                        <View style={styles.headerStatItem}>
-                            <View style={[styles.headerStatIcon, {
-                                backgroundColor: 'rgba(255, 255, 255, 0.15)',
-                            }]}>
-                                <Ionicons
-                                    name="calendar-outline"
-                                    size={28}
-                                    color={colors.white}
-                                />
-                            </View>
-                            <Text style={[styles.headerStatValue, { color: colors.white }]}>
-                                {stats.todayClasses}
-                            </Text>
-                            <Text style={[styles.headerStatLabel, { color: 'rgba(255, 255, 255, 0.7)' }]}>
-                                Classes Today
-                            </Text>
-                        </View>
-
-                        <View style={styles.headerStatItem}>
-                            <View style={[styles.headerStatIcon, {
-                                backgroundColor: 'rgba(255, 255, 255, 0.15)',
-                            }]}>
-                                <Ionicons
-                                    name="people-outline"
-                                    size={28}
-                                    color={colors.white}
-                                />
-                            </View>
-                            <Text style={[styles.headerStatValue, { color: colors.white }]}>
-                                {stats.totalStudents}
-                            </Text>
-                            <Text style={[styles.headerStatLabel, { color: 'rgba(255, 255, 255, 0.7)' }]}>
-                                Total Students
-                            </Text>
-                        </View>
-
-                        <View style={styles.headerStatItem}>
-                            <View style={[styles.headerStatIcon, {
-                                backgroundColor: 'rgba(255, 255, 255, 0.15)',
-                            }]}>
-                                <Ionicons
-                                    name="library-outline"
-                                    size={28}
-                                    color={colors.white}
-                                />
-                            </View>
-                            <Text style={[styles.headerStatValue, { color: colors.white }]}>
-                                {stats.activeCourses}
-                            </Text>
-                            <Text style={[styles.headerStatLabel, { color: 'rgba(255, 255, 255, 0.7)' }]}>
-                                Courses
-                            </Text>
-                        </View>
-                    </View>
-                )}
-            </View>
-
-
-            {/* Active Session Banners (Realtime subscription - supports multiple) */}
-            {activeSessions.length > 0 && (
-                <View style={styles.activeSessionsContainer}>
-                    {activeSessions.map((session, index) => {
-                        const remaining = timeRemainingMap[session.id] || 0;
-                        if (remaining <= 0) return null;
-
-                        return (
+                {hasLive ? (
+                    <View style={styles.liveBannerContainer}>
+                        {visibleLiveSessions.map((session, index) => (
                             <TouchableOpacity
                                 key={session.id}
                                 style={[
-                                    styles.activeSessionBanner,
+                                    styles.liveBanner,
                                     {
-                                        backgroundColor: index === 0
-                                            ? colorPalette.frozenLake[600]
-                                            : colorPalette.frozenLake[500],
-                                        marginTop: index > 0 ? layout.spacing.sm : 0,
-                                    }
+                                        backgroundColor:
+                                            index === 0
+                                                ? colorPalette.frozenLake[600]
+                                                : colorPalette.frozenLake[500],
+                                    },
                                 ]}
                                 onPress={() => {
                                     setSelectedSessionForMonitor(session.id);
@@ -565,129 +650,334 @@ export const InstructorDashboard = ({
                                 }}
                                 activeOpacity={0.9}
                             >
-                                <View style={styles.activeSessionContent}>
-                                    <View style={styles.activeSessionInfo}>
-                                        <View style={styles.liveIndicator}>
-                                            <Ionicons name="radio" size={16} color="#fff" />
-                                        </View>
-                                        <View style={styles.activeSessionText}>
-                                            <Text style={styles.activeSessionTitle}>
-                                                {activeSessions.length > 1 ? `Session ${index + 1}` : 'Session Active'} - Tap to Monitor
+                                <View style={styles.liveContent}>
+                                    <View style={styles.liveInfo}>
+                                        <Animated.View
+                                            style={[styles.liveDot, { opacity: livePulse }]}
+                                        />
+                                        <View style={styles.liveText}>
+                                            <Text style={styles.liveTitle}>
+                                                {visibleLiveSessions.length > 1
+                                                    ? `Live · ${index + 1} of ${visibleLiveSessions.length}`
+                                                    : 'Session live'}
                                             </Text>
-                                            <Text style={styles.activeSessionCourse}>
-                                                {session.course_code} - {session.course_title}
+                                            <Text style={styles.liveCourse} numberOfLines={1}>
+                                                {session.course_code} — {session.course_title}
                                             </Text>
                                         </View>
                                     </View>
-                                    <View style={styles.activeSessionTimer}>
-                                        <Text style={styles.timerText}>{formatTimeRemaining(session.id)}</Text>
-                                        <Ionicons name="chevron-forward" size={16} color="#fff" style={{ marginLeft: 4 }} />
+                                    <View style={styles.liveTimer}>
+                                        <Text style={styles.timerText}>
+                                            {formatTimeRemaining(session.id)}
+                                        </Text>
+                                        <AppSymbol
+                                            name="chevron.right"
+                                            size={12}
+                                            tintColor="#FFFFFF"
+                                            weight="bold"
+                                            fallback={
+                                                <Ionicons
+                                                    name="chevron-forward"
+                                                    size={14}
+                                                    color="#fff"
+                                                />
+                                            }
+                                        />
                                     </View>
                                 </View>
                             </TouchableOpacity>
-                        );
-                    })}
-                </View>
-            )}
+                        ))}
+                    </View>
+                ) : null}
 
-            {/* Content Section */}
-            <View style={[
-                styles.contentSection,
-                {
-                    backgroundColor: colors.white,
-                    paddingBottom: Math.max(insets.bottom, layout.spacing.xl),
-                    paddingHorizontal: layout.spacing.xl,
-                    paddingTop: layout.spacing.xxl * 2,
-                    minHeight: layout.window.height * 0.6
-                }
-            ]}>
-                {/* Quick Actions */}
-                <Text style={[styles.sectionTitle, {
-                    color: colors.text.primary,
-                    marginBottom: layout.spacing.md,
-                }]}>Management</Text>
+                <Animated.View
+                    style={[
+                        styles.contentSection,
+                        sheetStyle,
+                        {
+                            backgroundColor: sheetBg,
+                            paddingBottom:
+                                Math.max(insets.bottom, layout.spacing.xl) + layout.spacing.md,
+                            minHeight: layout.window.height * 0.55,
+                        },
+                    ]}
+                >
+                    <TouchableOpacity
+                        style={[
+                            styles.primaryCta,
+                            {
+                                backgroundColor: isDark ? colorPalette.grey[100] : colors.black,
+                                marginTop: hasLive ? layout.spacing.md : layout.spacing.xl,
+                            },
+                        ]}
+                        onPress={() => animateNav(() => setShowTakeAttendance(true))}
+                        activeOpacity={0.85}
+                    >
+                        <AppSymbol
+                            name="viewfinder"
+                            size={20}
+                            tintColor={isDark ? colors.black : colors.white}
+                            weight="semibold"
+                            fallback={
+                                <Ionicons
+                                    name="scan-outline"
+                                    size={20}
+                                    color={isDark ? colors.black : colors.white}
+                                />
+                            }
+                        />
+                        <Text
+                            style={[
+                                styles.primaryCtaText,
+                                { color: isDark ? colors.black : colors.white },
+                            ]}
+                        >
+                            Take Attendance
+                        </Text>
+                    </TouchableOpacity>
 
-                <View style={styles.gridContainer}>
-                    {menuItems.map((item) => renderMenuItem(item))}
-                </View>
-
-                {/* Recent Activity */}
-                <Text style={[styles.sectionTitle, {
-                    color: colors.text.primary,
-                    marginTop: layout.spacing.xl,
-                    marginBottom: layout.spacing.md,
-                }]}>Recent Sessions</Text>
-
-                <View style={styles.historyList}>
-                    {loading ? (
-                        <View style={[styles.historyItem, {
-                            backgroundColor: isDark ? colorPalette.grey[900] : colors.white,
-                            paddingVertical: layout.spacing.xl,
-                            alignItems: 'center'
-                        }]}>
-                            <Text style={{ color: colors.text.secondary }}>Loading activity...</Text>
-                        </View>
-                    ) : recentSessions.length === 0 ? (
-                        <View style={[styles.historyItem, {
-                            backgroundColor: isDark ? colorPalette.grey[900] : colors.white,
-                            paddingVertical: layout.spacing.xl,
-                            alignItems: 'center'
-                        }]}>
-                            <Text style={{ color: colors.text.secondary }}>No recent sessions found</Text>
-                        </View>
-                    ) : (
-                        recentSessions.map(session => (
-                            <View key={session.id} style={[styles.historyItem, {
-                                backgroundColor: isDark ? colorPalette.grey[900] : colors.white,
-                            }]}>
-                                <View style={styles.historyLeft}>
-                                    <View style={[styles.historyIconContainer, {
-                                        backgroundColor: session.is_active
-                                            ? (isDark ? colorPalette.frozenLake[900] : colorPalette.frozenLake[100])
-                                            : (isDark ? colorPalette.grey[800] : colorPalette.grey[200]),
-                                    }]}>
-                                        <Ionicons
-                                            name={session.is_active ? 'radio' : 'checkmark-circle-outline'}
-                                            size={20}
-                                            color={session.is_active
-                                                ? (isDark ? colorPalette.frozenLake[300] : colorPalette.frozenLake[600])
-                                                : colors.text.secondary}
-                                        />
-                                    </View>
-                                    <View style={styles.historyInfo}>
-                                        <Text style={[styles.historyCourse, {
-                                            color: colors.text.primary,
-                                        }]}>{session.class_title}</Text>
-                                        <Text style={[styles.historyDate, {
-                                            color: colors.text.secondary,
-                                        }]}>{formatDate(session.started_at)}</Text>
-                                    </View>
-                                </View>
-                                <View style={[
-                                    styles.statusBadge,
-                                    {
-                                        backgroundColor: session.is_active
-                                            ? (isDark ? colorPalette.frozenLake[900] : colorPalette.frozenLake[100])
-                                            : (isDark ? colorPalette.grey[800] : colorPalette.grey[200]),
-                                    }
-                                ]}>
-                                    <Text style={[
-                                        styles.statusText,
-                                        {
-                                            color: session.is_active
-                                                ? (isDark ? colorPalette.frozenLake[300] : colorPalette.frozenLake[600])
-                                                : colors.text.secondary,
+                    <View style={styles.navList}>
+                        {navItems.map((item, idx) => (
+                            <TouchableOpacity
+                                key={item.id}
+                                style={[
+                                    styles.navRow,
+                                    idx < navItems.length - 1 && {
+                                        borderBottomWidth: StyleSheet.hairlineWidth,
+                                        borderBottomColor: hairline,
+                                    },
+                                ]}
+                                onPress={item.onPress}
+                                activeOpacity={0.7}
+                            >
+                                <View
+                                    style={[styles.navIconWell, { backgroundColor: iconWell }]}
+                                >
+                                    <AppSymbol
+                                        name={item.symbol}
+                                        size={18}
+                                        tintColor={accent}
+                                        weight="medium"
+                                        fallback={
+                                            <Ionicons
+                                                name={item.ionicon}
+                                                size={18}
+                                                color={accent}
+                                            />
                                         }
-                                    ]}>
-                                        {session.is_active ? 'LIVE' : 'ENDED'}
+                                    />
+                                </View>
+                                <View style={styles.navCopy}>
+                                    <Text
+                                        style={[styles.navLabel, { color: colors.text.primary }]}
+                                    >
+                                        {item.label}
+                                    </Text>
+                                    <Text
+                                        style={[styles.navHint, { color: colors.text.tertiary }]}
+                                    >
+                                        {item.hint}
                                     </Text>
                                 </View>
+                                <AppSymbol
+                                    name="chevron.right"
+                                    size={14}
+                                    tintColor={colors.text.tertiary}
+                                    weight="semibold"
+                                    fallback={
+                                        <Ionicons
+                                            name="chevron-forward"
+                                            size={16}
+                                            color={colors.text.tertiary}
+                                        />
+                                    }
+                                />
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+
+                    <View style={styles.sectionHeader}>
+                        <Text style={[styles.sectionTitle, { color: colors.text.primary }]}>
+                            Recent Sessions
+                        </Text>
+                        <TouchableOpacity
+                            onPress={() => onNavigateToHistory?.()}
+                            hitSlop={8}
+                            activeOpacity={0.7}
+                        >
+                            <Text style={[styles.seeAll, { color: accent }]}>See all</Text>
+                        </TouchableOpacity>
+                    </View>
+
+                    <View style={styles.historyList}>
+                        {loading ? (
+                            [1, 2, 3].map((i, idx, arr) => (
+                                <Animated.View
+                                    key={i}
+                                    style={[
+                                        styles.historyItem,
+                                        idx < arr.length - 1 && {
+                                            borderBottomWidth: StyleSheet.hairlineWidth,
+                                            borderBottomColor: hairline,
+                                        },
+                                        { opacity: shimmerOpacity },
+                                    ]}
+                                >
+                                    <View
+                                        style={[
+                                            styles.historyIconContainer,
+                                            { backgroundColor: iconWell },
+                                        ]}
+                                    />
+                                    <View style={styles.historyInfo}>
+                                        <View
+                                            style={[
+                                                styles.shimmerBar,
+                                                {
+                                                    width: 120,
+                                                    height: 14,
+                                                    backgroundColor: isDark
+                                                        ? colorPalette.grey[700]
+                                                        : colorPalette.grey[200],
+                                                },
+                                            ]}
+                                        />
+                                        <View
+                                            style={[
+                                                styles.shimmerBar,
+                                                {
+                                                    width: 160,
+                                                    height: 12,
+                                                    marginTop: 6,
+                                                    backgroundColor: isDark
+                                                        ? colorPalette.grey[700]
+                                                        : colorPalette.grey[200],
+                                                },
+                                            ]}
+                                        />
+                                    </View>
+                                </Animated.View>
+                            ))
+                        ) : recentSessions.length === 0 ? (
+                            <View style={styles.emptyRecent}>
+                                <AppSymbol
+                                    name="clock"
+                                    size={28}
+                                    tintColor={colors.text.tertiary}
+                                    weight="regular"
+                                    fallback={
+                                        <Ionicons
+                                            name="time-outline"
+                                            size={28}
+                                            color={colors.text.tertiary}
+                                        />
+                                    }
+                                />
+                                <Text
+                                    style={[
+                                        styles.emptyRecentText,
+                                        { color: colors.text.secondary },
+                                    ]}
+                                >
+                                    No recent sessions
+                                </Text>
                             </View>
-                        ))
-                    )}
-                </View>
-            </View>
-        </ScrollView >
+                        ) : (
+                            recentSessions.map((session, idx) => {
+                                const isLive = session.is_active;
+                                return (
+                                    <TouchableOpacity
+                                        key={session.id}
+                                        style={[
+                                            styles.historyItem,
+                                            idx < recentSessions.length - 1 && {
+                                                borderBottomWidth: StyleSheet.hairlineWidth,
+                                                borderBottomColor: hairline,
+                                            },
+                                        ]}
+                                        onPress={() => openRecentSession(session)}
+                                        activeOpacity={0.75}
+                                    >
+                                        <View
+                                            style={[
+                                                styles.historyIconContainer,
+                                                {
+                                                    backgroundColor: isLive
+                                                        ? isDark
+                                                            ? brandAccent.softDark
+                                                            : brandAccent.softLight
+                                                        : iconWell,
+                                                },
+                                            ]}
+                                        >
+                                            <AppSymbol
+                                                name={
+                                                    isLive
+                                                        ? 'dot.radiowaves.left.right'
+                                                        : 'checkmark.circle'
+                                                }
+                                                size={18}
+                                                tintColor={
+                                                    isLive ? accent : colors.text.secondary
+                                                }
+                                                weight="medium"
+                                                fallback={
+                                                    <Ionicons
+                                                        name={
+                                                            isLive
+                                                                ? 'radio'
+                                                                : 'checkmark-circle-outline'
+                                                        }
+                                                        size={18}
+                                                        color={
+                                                            isLive
+                                                                ? accent
+                                                                : colors.text.secondary
+                                                        }
+                                                    />
+                                                }
+                                            />
+                                        </View>
+                                        <View style={styles.historyInfo}>
+                                            <Text
+                                                style={[
+                                                    styles.historyCourse,
+                                                    { color: colors.text.primary },
+                                                ]}
+                                                numberOfLines={1}
+                                            >
+                                                {session.class_title}
+                                            </Text>
+                                            <Text
+                                                style={[
+                                                    styles.historyMeta,
+                                                    { color: colors.text.secondary },
+                                                ]}
+                                            >
+                                                {session.course_code} ·{' '}
+                                                {formatDate(session.started_at)}
+                                            </Text>
+                                        </View>
+                                        <Text
+                                            style={[
+                                                styles.statusText,
+                                                {
+                                                    color: isLive
+                                                        ? accent
+                                                        : colors.text.tertiary,
+                                                },
+                                            ]}
+                                        >
+                                            {isLive ? 'LIVE' : 'ENDED'}
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })
+                        )}
+                    </View>
+                </Animated.View>
+            </ScrollView>
+        </View>
     );
 };
 
@@ -695,9 +985,12 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
     },
+    scrollView: {
+        flex: 1,
+    },
     headerSection: {
         paddingHorizontal: layout.spacing.xl,
-        paddingBottom: layout.spacing.xxl * 2,
+        paddingBottom: layout.spacing.xxl + 8,
         overflow: 'hidden',
     },
     headerContent: {
@@ -708,51 +1001,26 @@ const styles = StyleSheet.create({
     },
     headerLeft: {
         flex: 1,
+        paddingRight: layout.spacing.md,
     },
     greeting: {
-        fontSize: 16,
+        fontSize: 32,
         fontFamily: 'Montserrat_300Light',
-        marginBottom: 4,
+        color: '#FFFFFF',
+        marginBottom: layout.spacing.xs / 2,
     },
     name: {
-        fontSize: 24,
+        fontSize: 32,
         fontFamily: 'Montserrat_700Bold',
-        flexShrink: 1,
+        color: '#FFFFFF',
+        letterSpacing: -0.4,
     },
-    headerStats: {
-        flexDirection: 'row',
-        justifyContent: 'space-around',
-        marginTop: layout.spacing.xl,
-        paddingBottom: layout.spacing.lg,
-    },
-    headerStatItem: {
-        alignItems: 'center',
-        flex: 1,
-    },
-    headerStatIcon: {
-        width: 56,
-        height: 56,
-        borderRadius: 28,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: layout.spacing.md,
-    },
-    headerStatValue: {
-        fontSize: 24,
-        fontFamily: 'Montserrat_700Bold',
-        marginBottom: layout.spacing.xs,
-    },
-    headerStatLabel: {
-        fontSize: 12,
-        fontFamily: 'Montserrat_500Medium',
-        textAlign: 'center',
-    },
-    contentSection: {
-        flex: 1,
-        marginTop: -35,
-        borderTopLeftRadius: 50,
-        borderTopRightRadius: 50,
-        overflow: 'hidden',
+    nameSkeleton: {
+        width: 160,
+        height: 32,
+        borderRadius: 8,
+        backgroundColor: 'rgba(255,255,255,0.15)',
+        marginTop: 4,
     },
     notificationButton: {
         width: 40,
@@ -773,60 +1041,208 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         paddingHorizontal: 4,
         borderWidth: 1.5,
-        borderColor: '#fff',
     },
     badgeText: {
         fontSize: 10,
         fontFamily: 'Montserrat_700Bold',
+        color: '#FFFFFF',
+    },
+    headerStats: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginTop: layout.spacing.xl,
+        paddingBottom: layout.spacing.sm,
+        paddingHorizontal: 4,
+    },
+    sideStat: {
+        flex: 1,
+        alignItems: 'center',
+        gap: 4,
+    },
+    sideStatValue: {
+        fontSize: 22,
+        fontFamily: 'Montserrat_700Bold',
+        color: '#FFFFFF',
+        letterSpacing: -0.4,
+    },
+    sideStatLabel: {
+        fontSize: 11,
+        fontFamily: 'Montserrat_500Medium',
+        color: 'rgba(255,255,255,0.55)',
+    },
+    sideStatSkeleton: {
+        flex: 1,
+        height: 56,
+        marginHorizontal: 12,
+        borderRadius: 12,
+        backgroundColor: 'rgba(255,255,255,0.08)',
+    },
+    todayHero: {
+        width: 120,
+        height: 120,
+        borderRadius: 60,
+        borderWidth: 8,
+        borderColor: 'rgba(255,255,255,0.18)',
+        backgroundColor: 'rgba(255,255,255,0.04)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginHorizontal: 4,
+    },
+    todaySkeleton: {
+        width: 120,
+        height: 120,
+        borderRadius: 60,
+        backgroundColor: 'rgba(255,255,255,0.08)',
+        marginHorizontal: 4,
+    },
+    todayValue: {
+        fontSize: 40,
+        fontFamily: 'Montserrat_700Bold',
+        color: '#FFFFFF',
+        letterSpacing: -1,
+    },
+    todayLabel: {
+        marginTop: 2,
+        fontSize: 12,
+        fontFamily: 'Montserrat_500Medium',
+        color: 'rgba(255,255,255,0.55)',
+    },
+    liveBannerContainer: {
+        marginHorizontal: layout.spacing.xl,
+        marginTop: -layout.spacing.lg,
+        marginBottom: layout.spacing.sm,
+        gap: layout.spacing.sm,
+        zIndex: 2,
+    },
+    liveBanner: {
+        borderRadius: 16,
+        overflow: 'hidden',
+    },
+    liveContent: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingVertical: layout.spacing.md,
+        paddingHorizontal: layout.spacing.md,
+        gap: layout.spacing.sm,
+    },
+    liveInfo: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        flex: 1,
+        gap: layout.spacing.sm,
+    },
+    liveDot: {
+        width: 10,
+        height: 10,
+        borderRadius: 5,
+        backgroundColor: '#FFFFFF',
+    },
+    liveText: {
+        flex: 1,
+    },
+    liveTitle: {
+        fontFamily: 'Montserrat_700Bold',
+        fontSize: 13,
+        color: '#FFFFFF',
+        letterSpacing: 0.2,
+    },
+    liveCourse: {
+        fontFamily: 'Montserrat_500Medium',
+        fontSize: 12,
+        color: 'rgba(255,255,255,0.85)',
+        marginTop: 2,
+    },
+    liveTimer: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        backgroundColor: 'rgba(0,0,0,0.22)',
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderRadius: 12,
+    },
+    timerText: {
+        fontFamily: 'Montserrat_700Bold',
+        fontSize: 15,
+        color: '#FFFFFF',
+        fontVariant: ['tabular-nums'],
+    },
+    contentSection: {
+        flex: 1,
+        marginTop: -35,
+        borderTopLeftRadius: 50,
+        borderTopRightRadius: 50,
+        overflow: 'hidden',
+        paddingHorizontal: layout.spacing.xl,
+    },
+    primaryCta: {
+        height: layout.screen.actionButtonHeight,
+        borderRadius: layout.screen.actionButtonRadius,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 10,
+        marginBottom: layout.spacing.lg,
+    },
+    primaryCtaText: {
+        fontSize: 15,
+        fontFamily: 'Montserrat_700Bold',
+        letterSpacing: 0.6,
+        textTransform: 'uppercase',
+    },
+    navList: {
+        marginBottom: layout.spacing.lg,
+    },
+    navRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: 14,
+        gap: 12,
+    },
+    navIconWell: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    navCopy: {
+        flex: 1,
+    },
+    navLabel: {
+        fontSize: 15,
+        fontFamily: 'Montserrat_600SemiBold',
+        letterSpacing: -0.2,
+    },
+    navHint: {
+        marginTop: 2,
+        fontSize: 12,
+        fontFamily: 'Montserrat_400Regular',
+    },
+    sectionHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: layout.spacing.sm,
     },
     sectionTitle: {
         fontSize: 18,
         fontFamily: 'Montserrat_600SemiBold',
     },
-    gridContainer: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        justifyContent: 'space-between',
-    },
-    menuButton: {
-        borderRadius: layout.borderRadius.lg,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: GRID_GAP,
-        paddingHorizontal: layout.spacing.xs,
-        paddingVertical: layout.spacing.md,
-    },
-    iconContainer: {
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: layout.spacing.sm,
-        height: 36,
-    },
-    menuButtonText: {
-        fontSize: 11,
+    seeAll: {
+        fontSize: 13,
         fontFamily: 'Montserrat_600SemiBold',
-        textAlign: 'center',
     },
     historyList: {
-        paddingBottom: layout.spacing.xl,
+        paddingBottom: layout.spacing.md,
     },
     historyItem: {
         flexDirection: 'row',
-        justifyContent: 'space-between',
         alignItems: 'center',
-        padding: layout.spacing.md,
-        borderRadius: layout.borderRadius.md,
-        marginBottom: layout.spacing.sm,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.05,
-        shadowRadius: 2,
-        elevation: 1,
-    },
-    historyLeft: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        flex: 1,
+        paddingVertical: 14,
+        gap: 12,
     },
     historyIconContainer: {
         width: 40,
@@ -834,101 +1250,36 @@ const styles = StyleSheet.create({
         borderRadius: 20,
         justifyContent: 'center',
         alignItems: 'center',
-        marginRight: layout.spacing.md,
     },
     historyInfo: {
         flex: 1,
     },
     historyCourse: {
+        fontFamily: 'Montserrat_600SemiBold',
+        fontSize: 15,
+        letterSpacing: -0.2,
+    },
+    historyMeta: {
+        marginTop: 3,
+        fontSize: 12,
+        fontFamily: 'Montserrat_400Regular',
+    },
+    statusText: {
+        fontSize: 11,
+        fontFamily: 'Montserrat_700Bold',
+        letterSpacing: 0.6,
+    },
+    emptyRecent: {
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 36,
+    },
+    emptyRecentText: {
+        marginTop: 8,
         fontFamily: 'Montserrat_500Medium',
         fontSize: 14,
     },
-    historyDate: {
-        marginTop: 2,
-        fontSize: 12,
-    },
-    statusBadge: {
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: layout.borderRadius.round,
-    },
-    statusText: {
-        fontSize: 10,
-        fontFamily: 'Montserrat_600SemiBold',
-    },
-    greetingRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    headerStatsPlaceholder: {
-        height: 120,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginTop: layout.spacing.xl,
-        gap: layout.spacing.sm,
-    },
-    placeholderLine: {
-        height: 12,
-        backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    shimmerBar: {
         borderRadius: 6,
     },
-    activeSessionsContainer: {
-        marginHorizontal: layout.spacing.xl,
-        marginTop: -layout.spacing.lg,
-        marginBottom: layout.spacing.md,
-        gap: layout.spacing.sm,
-    },
-    activeSessionBanner: {
-        borderRadius: 16,
-        overflow: 'hidden',
-    },
-    liveIndicator: {
-        width: 28,
-        height: 28,
-        borderRadius: 14,
-        backgroundColor: 'rgba(255,255,255,0.2)',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    activeSessionContent: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        padding: layout.spacing.md,
-    },
-    activeSessionInfo: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        flex: 1,
-        gap: layout.spacing.sm,
-    },
-    activeSessionText: {
-        flex: 1,
-    },
-    activeSessionTitle: {
-        fontFamily: 'Montserrat_700Bold',
-        fontSize: 13,
-        color: '#fff',
-    },
-    activeSessionCourse: {
-        fontFamily: 'Montserrat_500Medium',
-        fontSize: 11,
-        color: 'rgba(255,255,255,0.85)',
-        marginTop: 2,
-    },
-    activeSessionTimer: {
-        backgroundColor: 'rgba(0,0,0,0.2)',
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderRadius: 12,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    timerText: {
-        fontFamily: 'Montserrat_700Bold',
-        fontSize: 16,
-        color: '#fff',
-    },
 });
-

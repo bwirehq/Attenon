@@ -79,20 +79,20 @@ export const lightColors = {
     secondaryDark: colorPalette.inkBlack[600],
     secondaryLight: colorPalette.inkBlack[400],
     
-    // Accent color (Yellow Green - Success/Attendance)
-    accent: colorPalette.yellowGreen[500],
-    accentDark: colorPalette.yellowGreen[600],
-    accentLight: colorPalette.yellowGreen[400],
+    // Accent = brand (Frozen Lake) — one chromatic accent, not neon green
+    accent: colorPalette.frozenLake[500],
+    accentDark: colorPalette.frozenLake[600],
+    accentLight: colorPalette.frozenLake[400],
     
-    // Warning color (Porcelain Yellow)
-    warning: colorPalette.porcelain[500],
-    warningDark: colorPalette.porcelain[600],
-    warningLight: colorPalette.porcelain[400],
+    // Warning — soft amber (state only)
+    warning: '#C97C06',
+    warningDark: '#A16207',
+    warningLight: '#FBBF24',
     
-    // Danger/Error
-    danger: colorPalette.frozenLake[700],
-    dangerDark: colorPalette.frozenLake[800],
-    dangerLight: colorPalette.frozenLake[600],
+    // Danger/Error — soft critical red (state only)
+    danger: '#DC3E42',
+    dangerDark: '#B91C1C',
+    dangerLight: '#F87171',
     
     // Background colors
     background: colorPalette.grey[50],
@@ -114,10 +114,10 @@ export const lightColors = {
     borderLight: colorPalette.grey[100],
     borderDark: colorPalette.grey[300],
     
-    // Status colors
-    success: colorPalette.yellowGreen[500],
-    info: colorPalette.frozenLake[500],
-    error: colorPalette.frozenLake[700],
+    // Semantic status (labels always accompany these)
+    success: '#1F9D5C',
+    info: colorPalette.frozenLake[600],
+    error: '#DC3E42',
 };
 
 // Dark Theme Colors
@@ -132,20 +132,20 @@ export const darkColors = {
     secondaryDark: colorPalette.inkBlack[500],
     secondaryLight: colorPalette.inkBlack[300],
     
-    // Accent color
-    accent: colorPalette.yellowGreen[400],
-    accentDark: colorPalette.yellowGreen[500],
-    accentLight: colorPalette.yellowGreen[300],
+    // Accent = brand (Frozen Lake)
+    accent: colorPalette.frozenLake[400],
+    accentDark: colorPalette.frozenLake[500],
+    accentLight: colorPalette.frozenLake[300],
     
-    // Warning color
-    warning: colorPalette.porcelain[400],
-    warningDark: colorPalette.porcelain[500],
-    warningLight: colorPalette.porcelain[300],
+    // Warning — soft amber
+    warning: '#FBBF24',
+    warningDark: '#C97C06',
+    warningLight: '#FCD34D',
     
     // Danger/Error
-    danger: colorPalette.frozenLake[500],
-    dangerDark: colorPalette.frozenLake[600],
-    dangerLight: colorPalette.frozenLake[400],
+    danger: '#F87171',
+    dangerDark: '#DC3E42',
+    dangerLight: '#FCA5A5',
     
     // Background colors (dark - pure black)
     background: '#000000',
@@ -155,8 +155,8 @@ export const darkColors = {
     
     // Text colors (inverted for dark mode - softer white)
     text: {
-        primary: colorPalette.grey[100], // Softer white instead of pure white
-        secondary: colorPalette.grey[400], // Softer grey
+        primary: colorPalette.grey[100],
+        secondary: colorPalette.grey[400],
         tertiary: colorPalette.grey[500],
         inverse: colorPalette.grey[950],
         disabled: colorPalette.grey[600],
@@ -167,10 +167,10 @@ export const darkColors = {
     borderLight: colorPalette.grey[900],
     borderDark: colorPalette.grey[700],
     
-    // Status colors
-    success: colorPalette.yellowGreen[400],
-    info: colorPalette.frozenLake[400],
-    error: colorPalette.frozenLake[500],
+    // Semantic status
+    success: '#4ADE80',
+    info: colorPalette.frozenLake[300],
+    error: '#F87171',
 };
 
 // Default export for backward compatibility (light theme)

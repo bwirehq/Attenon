@@ -1,5 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Dimensions, Animated } from 'react-native';
+import {
+    View,
+    Text,
+    StyleSheet,
+    ScrollView,
+    TouchableOpacity,
+    Animated,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -15,15 +22,10 @@ interface StudentProfileScreenProps {
     onBack?: () => void;
 }
 
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
-const HEADER_HEIGHT = 200;
-const SHEET_OVERLAP = 50;
-
 interface ProfileInfoItem {
     label: string;
-    value: string | null;
-    icon: string;
-    color?: 'frozenLake' | 'inkBlack' | 'yellowGreen';
+    value: string;
+    icon: keyof typeof Ionicons.glyphMap;
 }
 
 export const StudentProfileScreen = ({ onBack }: StudentProfileScreenProps) => {
@@ -39,12 +41,12 @@ export const StudentProfileScreen = ({ onBack }: StudentProfileScreenProps) => {
             Animated.sequence([
                 Animated.timing(shimmerAnimation, {
                     toValue: 1,
-                    duration: 1500,
+                    duration: 1400,
                     useNativeDriver: true,
                 }),
                 Animated.timing(shimmerAnimation, {
                     toValue: 0,
-                    duration: 1500,
+                    duration: 1400,
                     useNativeDriver: true,
                 }),
             ])
@@ -87,336 +89,242 @@ export const StudentProfileScreen = ({ onBack }: StudentProfileScreenProps) => {
         }
     };
 
+    const sheetBg = isDark ? colorPalette.grey[900] : colors.white;
+    const pageFill = sheetBg;
+    const ink = isDark ? '#FFFFFF' : '#111111';
+    const muted = isDark ? colorPalette.grey[400] : colorPalette.grey[500];
+    const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
+    const stripBg = isDark ? colorPalette.grey[900] : colorPalette.grey[50];
+    const accent = isDark ? colorPalette.frozenLake[300] : colorPalette.frozenLake[600];
+
     const shimmerOpacity = shimmerAnimation.interpolate({
         inputRange: [0, 1],
-        outputRange: [0.3, 0.7],
+        outputRange: [0.35, 0.7],
     });
 
-    const SkeletonBox = ({ style }: { style?: any }) => (
-        <Animated.View
-            style={[
-                {
-                    backgroundColor: isDark ? colorPalette.grey[700] : colorPalette.grey[200],
-                    borderRadius: 8,
-                    opacity: shimmerOpacity,
-                },
-                style,
-            ]}
-        />
-    );
-
-    const ProfileInfoItemSkeleton = () => (
-        <View style={styles.infoItem}>
-            <SkeletonBox style={[styles.infoIconContainer, { backgroundColor: undefined }]} />
-            <View style={styles.infoContent}>
-                <SkeletonBox style={{ width: 80, height: 12, marginBottom: 6 }} />
-                <SkeletonBox style={{ width: 140, height: 16 }} />
-            </View>
-        </View>
-    );
-
-    const ProfileSkeleton = () => (
-        <>
-            {/* Avatar & Basic Info Skeleton */}
-            <View style={styles.profileSection}>
-                <View style={[styles.avatarContainer, { borderColor: isDark ? colorPalette.grey[900] : colors.white }]}>
-                    <SkeletonBox style={styles.avatar} />
-                </View>
-                <SkeletonBox style={{ width: 180, height: 24, marginBottom: 8 }} />
-                <SkeletonBox style={{ width: 140, height: 16, marginBottom: 8 }} />
-                <SkeletonBox style={{ width: 100, height: 14 }} />
-            </View>
-
-            <View style={styles.profileDivider} />
-
-            {/* Stats Row Skeleton */}
-            <View style={styles.statsRow}>
-                {[1, 2, 3].map((i) => (
-                    <React.Fragment key={i}>
-                        <View style={styles.statItem}>
-                            <SkeletonBox style={{ width: 40, height: 18, marginBottom: 6 }} />
-                            <SkeletonBox style={{ width: 50, height: 12 }} />
-                        </View>
-                        {i < 3 && <View style={styles.statDivider} />}
-                    </React.Fragment>
-                ))}
-            </View>
-
-            {/* Profile Information Skeleton */}
-            <View style={styles.infoSection}>
-                <SkeletonBox style={{ width: 180, height: 18, marginBottom: 8 }} />
-                <SkeletonBox style={{ width: 220, height: 12, marginBottom: 16 }} />
-                <View style={[styles.infoCard, { backgroundColor: isDark ? colorPalette.grey[800] : colors.white }]}>
-                    {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
-                        <React.Fragment key={i}>
-                            <ProfileInfoItemSkeleton />
-                            {i < 8 && <View style={[styles.infoDivider, { backgroundColor: isDark ? colorPalette.grey[800] : colorPalette.grey[200] }]} />}
-                        </React.Fragment>
-                    ))}
-                </View>
-            </View>
-        </>
-    );
+    const initials =
+        (profile?.full_name || 'Student')
+            .trim()
+            .split(/\s+/)
+            .map((n) => n[0])
+            .join('')
+            .toUpperCase()
+            .slice(0, 2) || 'ST';
 
     const profileInfo: ProfileInfoItem[] = [
         {
             label: 'Full Name',
             value: profile?.full_name || 'Not set',
             icon: 'person-outline',
-            color: 'frozenLake',
         },
         {
             label: 'Email',
             value: profile?.email || 'Not set',
             icon: 'mail-outline',
-            color: 'inkBlack',
         },
         {
             label: 'Registration Number',
             value: profile?.reg_number || 'Not set',
             icon: 'id-card-outline',
-            color: 'yellowGreen',
         },
         {
             label: 'Level',
             value: profile?.level || 'Not set',
             icon: 'school-outline',
-            color: 'frozenLake',
         },
         {
             label: 'Department',
             value: profile?.department || 'Not set',
             icon: 'business-outline',
-            color: 'inkBlack',
         },
         {
             label: 'Faculty',
             value: profile?.faculty || 'Not set',
             icon: 'library-outline',
-            color: 'yellowGreen',
         },
         {
             label: 'Role',
-            value: profile?.role ? profile.role.charAt(0).toUpperCase() + profile.role.slice(1) : 'Not set',
+            value: profile?.role
+                ? profile.role.charAt(0).toUpperCase() + profile.role.slice(1)
+                : 'Not set',
             icon: 'person-circle-outline',
-            color: 'frozenLake',
         },
         {
             label: 'Face Verification',
-            value: profile?.is_face_registered ? 'Verified' : 'Not Verified',
+            value: profile?.is_face_registered ? 'Verified' : 'Not verified',
             icon: 'scan-outline',
-            color: 'yellowGreen',
         },
     ];
 
+    const stats = [
+        { label: 'Level', value: profile?.level || '—' },
+        { label: 'Faculty', value: profile?.faculty || '—' },
+        { label: 'Face ID', value: profile?.is_face_registered ? 'Yes' : 'No' },
+    ];
+
     return (
-        <View style={[styles.container, { backgroundColor: colors.background }]}>
-            {/* 1. Fixed Black Background for Header Area */}
-            <View style={[styles.headerBackground, { height: HEADER_HEIGHT, backgroundColor: colors.black }]} />
-
-            {/* 2. Scrollable Content */}
+        <View style={[styles.container, { backgroundColor: pageFill }]}>
             <ScrollView
-                style={styles.scrollView}
-                contentContainerStyle={styles.scrollContent}
+                style={[styles.scroll, { backgroundColor: pageFill }]}
+                contentContainerStyle={{
+                    flexGrow: 1,
+                    paddingBottom: insets.bottom + layout.spacing.xl,
+                }}
                 showsVerticalScrollIndicator={false}
-                bounces
             >
-                {/* Spacer to push content down below header */}
-                <View style={{ height: HEADER_HEIGHT - SHEET_OVERLAP }} />
-
-                {/* White Sheet Container */}
                 <View
                     style={[
-                        styles.whiteSheet,
+                        styles.headerSection,
                         {
-                            backgroundColor: isDark ? colorPalette.grey[900] : colors.white,
-                            minHeight: SCREEN_HEIGHT - (HEADER_HEIGHT - SHEET_OVERLAP),
+                            backgroundColor: colors.black,
+                            paddingTop: insets.top + layout.spacing.md,
                         },
                     ]}
                 >
-                    {isInitialLoad && !profile ? (
-                        <ProfileSkeleton />
-                    ) : (
-                        <>
-                    {/* Avatar & Basic Info */}
-                    <View style={styles.profileSection}>
-                        <View style={[styles.avatarContainer, { borderColor: isDark ? colorPalette.grey[900] : colors.white }]}>
-                            <View style={[styles.avatar, { backgroundColor: isDark ? colorPalette.frozenLake[900] : colorPalette.frozenLake[100] }]}>
-                                <Text style={[styles.avatarText, { color: isDark ? colorPalette.frozenLake[300] : colorPalette.frozenLake[600] }]}>
-                                    {profile?.full_name?.split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2) || 'ST'}
-                                </Text>
+                    <View style={styles.headerRow}>
+                        <TouchableOpacity onPress={onBack} style={styles.headerSide} hitSlop={12}>
+                            <Ionicons name="chevron-back" size={22} color="#fff" />
+                        </TouchableOpacity>
+                        <View style={styles.headerCenter}>
+                            <Text style={styles.headerTitle}>My Profile</Text>
+                            <Text style={styles.headerSubtitle}>Account details</Text>
+                        </View>
+                        <View style={styles.headerSide} />
+                    </View>
+                </View>
+
+                <View
+                    style={[
+                        styles.sheet,
+                        {
+                            backgroundColor: sheetBg,
+                            minHeight: layout.window.height * 0.55,
+                            flexGrow: 1,
+                        },
+                    ]}
+                >
+                    <View style={[styles.hero, { backgroundColor: stripBg, borderBottomColor: hairline }]}>
+                        {isInitialLoad && !profile ? (
+                            <Animated.View
+                                style={[
+                                    styles.avatar,
+                                    { backgroundColor: hairline, opacity: shimmerOpacity },
+                                ]}
+                            />
+                        ) : (
+                            <View
+                                style={[
+                                    styles.avatar,
+                                    {
+                                        backgroundColor: isDark
+                                            ? colorPalette.frozenLake[900]
+                                            : colorPalette.frozenLake[100],
+                                    },
+                                ]}
+                            >
+                                <Text style={[styles.avatarText, { color: accent }]}>{initials}</Text>
+                                {profile?.is_face_registered ? (
+                                    <View style={[styles.verifiedDot, { backgroundColor: accent }]}>
+                                        <Ionicons name="checkmark" size={10} color="#fff" />
+                                    </View>
+                                ) : null}
                             </View>
-                            {profile?.is_face_registered && (
-                                <View style={styles.verifiedBadge}>
-                                    <Ionicons name="checkmark" size={14} color={colors.white} />
+                        )}
+
+                        <Text style={[styles.name, { color: ink }]} numberOfLines={2}>
+                            {profile?.full_name || (loading ? 'Loading…' : 'Student')}
+                        </Text>
+                        <Text style={[styles.department, { color: muted }]} numberOfLines={1}>
+                            {profile?.department || ' '}
+                        </Text>
+                        {profile?.reg_number ? (
+                            <Text style={[styles.reg, { color: muted }]}>{profile.reg_number}</Text>
+                        ) : null}
+                    </View>
+
+                    <View style={[styles.statsRow, { borderBottomColor: hairline }]}>
+                        {stats.map((stat, idx) => (
+                            <React.Fragment key={stat.label}>
+                                <View style={styles.statItem}>
+                                    <Text style={[styles.statValue, { color: ink }]} numberOfLines={1}>
+                                        {isInitialLoad && !profile ? '—' : stat.value}
+                                    </Text>
+                                    <Text style={[styles.statLabel, { color: muted }]}>{stat.label}</Text>
                                 </View>
-                            )}
-                        </View>
-
-                        <Text style={[styles.studentName, { color: colors.text.primary }]}>
-                            {profile?.full_name || 'Student'}
-                        </Text>
-                        <Text style={[styles.studentRole, { color: colors.text.tertiary }]}>
-                            {profile?.department || 'Student'}
-                        </Text>
-                        <View style={styles.locationRow}>
-                            <Ionicons name="id-card-outline" size={14} color={colors.text.tertiary} />
-                            <Text style={[styles.locationText, { color: colors.text.secondary }]}>
-                                {profile?.reg_number || 'No Reg Number'}
-                            </Text>
-                        </View>
+                                {idx < stats.length - 1 ? (
+                                    <View style={[styles.statDivider, { backgroundColor: hairline }]} />
+                                ) : null}
+                            </React.Fragment>
+                        ))}
                     </View>
 
-                    {/* Divider between header summary and details */}
-                    <View style={styles.profileDivider} />
-
-                    {/* Stats Row (simple) */}
-                    <View style={styles.statsRow}>
-                        <View style={styles.statItem}>
-                            <Text style={[styles.statValue, { color: colors.text.primary }]}>
-                                {profile?.level || '-'}
-                            </Text>
-                            <Text style={[styles.statLabel, { color: colors.text.secondary }]}>Level</Text>
-                        </View>
-                        <View style={styles.statDivider} />
-                        <View style={styles.statItem}>
-                            <Text style={[styles.statValue, { color: colors.text.primary }]} numberOfLines={1} ellipsizeMode="tail">
-                                {profile?.faculty || '-'}
-                            </Text>
-                            <Text style={[styles.statLabel, { color: colors.text.secondary }]}>Faculty</Text>
-                        </View>
-                        <View style={styles.statDivider} />
-                        <View style={styles.statItem}>
-                            <Text style={[styles.statValue, { color: colors.text.primary }]}>
-                                {profile?.is_face_registered ? 'Yes' : 'No'}
-                            </Text>
-                            <Text style={[styles.statLabel, { color: colors.text.secondary }]}>Face ID</Text>
-                        </View>
-                    </View>
-
-                    {/* Profile Information */}
-                    <View style={styles.infoSection}>
-                        <Text style={[styles.sectionTitle, { color: colors.text.primary }]}>
-                            Personal Information
-                        </Text>
-                        <Text style={[styles.sectionSubtitle, { color: colors.text.secondary }]}>
-                            Basic details linked to your account
-                        </Text>
-                        <View
-                            style={[
-                                styles.infoCard,
-                                {
-                                    backgroundColor: isDark ? colorPalette.grey[800] : colors.white,
-                                },
-                            ]}
-                        >
-                            {profileInfo.map((item, index) => {
-                                const itemColor = item.color ? colorPalette[item.color] : null;
-                                const hasColor = itemColor !== null;
-
-                                return (
-                                    <View key={item.label}>
-                                        <View style={styles.infoItem}>
-                                            <View style={[styles.infoIconContainer, {
-                                                backgroundColor: hasColor
-                                                    ? (isDark ? itemColor[900] : itemColor[100])
-                                                    : (isDark ? colorPalette.grey[800] : colorPalette.grey[100]),
-                                            }]}>
-                                                <Ionicons
-                                                    name={item.icon as any}
-                                                    size={20}
-                                                    color={hasColor
-                                                        ? (isDark ? itemColor[300] : itemColor[600])
-                                                        : (isDark ? colorPalette.grey[300] : colorPalette.grey[600])
-                                                    }
-                                                />
-                                            </View>
-                                            <View style={styles.infoContent}>
-                                                <Text style={[styles.infoLabel, { color: colors.text.secondary }]}>
+                    <View style={styles.section}>
+                        <Text style={[styles.sectionLabel, { color: muted }]}>Personal information</Text>
+                        <View style={[styles.sectionBody, { borderColor: hairline }]}>
+                            {(isInitialLoad && !profile
+                                ? Array.from({ length: 5 }).map((_, i) => ({
+                                      label: `s${i}`,
+                                      value: '',
+                                      icon: 'ellipse-outline' as const,
+                                  }))
+                                : profileInfo
+                            ).map((item, idx, arr) => (
+                                <View
+                                    key={item.label}
+                                    style={[
+                                        styles.infoRow,
+                                        idx < arr.length - 1 && {
+                                            borderBottomWidth: StyleSheet.hairlineWidth,
+                                            borderBottomColor: hairline,
+                                        },
+                                    ]}
+                                >
+                                    {isInitialLoad && !profile ? (
+                                        <Animated.View
+                                            style={[
+                                                styles.skeletonLine,
+                                                {
+                                                    backgroundColor: hairline,
+                                                    opacity: shimmerOpacity,
+                                                    width: 140 + (idx % 3) * 28,
+                                                },
+                                            ]}
+                                        />
+                                    ) : (
+                                        <>
+                                            <Ionicons
+                                                name={item.icon}
+                                                size={18}
+                                                color={muted}
+                                                style={styles.infoIcon}
+                                            />
+                                            <View style={styles.infoText}>
+                                                <Text style={[styles.infoLabel, { color: muted }]}>
                                                     {item.label}
                                                 </Text>
-                                                <Text style={[styles.infoValue, {
-                                                    color: item.value === 'Verified'
-                                                        ? (isDark ? colorPalette.yellowGreen[300] : colorPalette.yellowGreen[600])
-                                                        : item.value === 'Not Verified'
-                                                            ? '#EF4444'
-                                                            : colors.text.primary,
-                                                }]}>
+                                                <Text
+                                                    style={[
+                                                        styles.infoValue,
+                                                        {
+                                                            color:
+                                                                item.label === 'Face Verification' &&
+                                                                item.value === 'Verified'
+                                                                    ? accent
+                                                                    : ink,
+                                                        },
+                                                    ]}
+                                                >
                                                     {item.value}
                                                 </Text>
                                             </View>
-                                        </View>
-                                        {index < profileInfo.length - 1 && (
-                                            <View style={[styles.infoDivider, {
-                                                backgroundColor: isDark ? colorPalette.grey[800] : colorPalette.grey[200],
-                                            }]} />
-                                        )}
-                                    </View>
-                                );
-                            })}
+                                        </>
+                                    )}
+                                </View>
+                            ))}
                         </View>
                     </View>
-
-                    {/* Account Status */}
-                    <View style={[styles.infoSection, styles.lastSection]}>
-                        <Text style={[styles.sectionTitle, { color: colors.text.primary }]}>
-                            Account Status
-                        </Text>
-                        <Text style={[styles.sectionSubtitle, { color: colors.text.secondary }]}>
-                            Security and verification overview
-                        </Text>
-                        <View
-                            style={[
-                                styles.statusCard,
-                                {
-                                    backgroundColor: isDark ? colorPalette.grey[800] : colors.white,
-                                },
-                            ]}
-                        >
-                            <View style={styles.statusItem}>
-                                <View style={[styles.statusIconContainer, {
-                                    backgroundColor: profile?.is_face_registered
-                                        ? (isDark ? colorPalette.yellowGreen[900] : colorPalette.yellowGreen[100])
-                                        : (isDark ? colorPalette.grey[800] : colorPalette.grey[200]),
-                                }]}>
-                                    <Ionicons
-                                        name={profile?.is_face_registered ? 'checkmark-circle' : 'close-circle'}
-                                        size={24}
-                                        color={profile?.is_face_registered
-                                            ? (isDark ? colorPalette.yellowGreen[300] : colorPalette.yellowGreen[600])
-                                            : colors.text.secondary}
-                                    />
-                                </View>
-                                <View style={styles.statusContent}>
-                                    <Text style={[styles.statusLabel, { color: colors.text.secondary }]}>
-                                        Face Verification
-                                    </Text>
-                                    <Text style={[styles.statusValue, {
-                                        color: profile?.is_face_registered
-                                            ? (isDark ? colorPalette.yellowGreen[300] : colorPalette.yellowGreen[600])
-                                            : '#EF4444',
-                                    }]}>
-                                        {profile?.is_face_registered ? 'Verified' : 'Not Verified'}
-                                    </Text>
-                                </View>
-                            </View>
-                        </View>
-                    </View>
-                        </>
-                    )}
                 </View>
             </ScrollView>
-
-            {/* 3. Fixed Header Overlay (Back Button + Title) */}
-            <View style={[styles.fixedHeader, { paddingTop: insets.top + layout.spacing.md }]}>
-                <View style={styles.headerContent}>
-                    <TouchableOpacity onPress={onBack} style={styles.backButton}>
-                        <Ionicons name="arrow-back" size={24} color={colors.white} />
-                    </TouchableOpacity>
-                    <Text style={[styles.headerTitle, { color: colors.white }]}>My Profile</Text>
-                    <View style={{ width: 40 }} />
-                </View>
-            </View>
         </View>
     );
 };
@@ -425,240 +333,169 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
     },
-    headerBackground: {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        zIndex: 0,
+    headerSection: {
+        paddingHorizontal: layout.spacing.lg,
+        paddingBottom: layout.spacing.xxl + 12,
     },
-    fixedHeader: {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        zIndex: 10,
-        paddingHorizontal: layout.spacing.xl,
-    },
-    headerContent: {
+    headerRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        height: 44,
+        minHeight: 48,
     },
-    backButton: {
+    headerSide: {
         width: 40,
         height: 40,
+        alignItems: 'center',
         justifyContent: 'center',
-        alignItems: 'flex-start',
+    },
+    headerCenter: {
+        flex: 1,
+        alignItems: 'center',
     },
     headerTitle: {
-        fontSize: 18,
+        fontSize: 17,
         fontFamily: 'Montserrat_700Bold',
-        textAlign: 'center',
+        color: '#fff',
+        letterSpacing: -0.2,
+    },
+    headerSubtitle: {
+        marginTop: 2,
+        fontSize: 12,
+        fontFamily: 'Montserrat_500Medium',
+        color: 'rgba(255,255,255,0.55)',
+    },
+    scroll: {
         flex: 1,
     },
-    centerContainer: {
-        flex: 1,
-        justifyContent: 'center',
+    sheet: {
+        marginTop: -35,
+        borderTopLeftRadius: 50,
+        borderTopRightRadius: 50,
+        overflow: 'hidden',
+        paddingBottom: layout.spacing.lg,
+    },
+    hero: {
         alignItems: 'center',
-    },
-    scrollView: {
-        flex: 1,
-        zIndex: 1,
-    },
-    scrollContent: {
-        flexGrow: 1,
-    },
-    whiteSheet: {
-        borderTopLeftRadius: 40,
-        borderTopRightRadius: 40,
-        overflow: 'visible',
-    },
-    profileSection: {
-        alignItems: 'center',
-        marginTop: -60,
-        marginBottom: layout.spacing.lg,
-    },
-    profileDivider: {
-        height: 1,
-        marginHorizontal: layout.spacing.xl,
-        marginBottom: layout.spacing.lg,
-        backgroundColor: '#E5E7EB',
-    },
-    avatarContainer: {
-        width: 120,
-        height: 120,
-        borderRadius: 60,
-        borderWidth: 6,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: layout.spacing.md,
+        paddingHorizontal: layout.spacing.lg,
+        paddingTop: layout.spacing.xl,
+        paddingBottom: layout.spacing.lg,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        gap: 4,
     },
     avatar: {
-        width: '100%',
-        height: '100%',
-        borderRadius: 60,
-        justifyContent: 'center',
+        width: 72,
+        height: 72,
+        borderRadius: 36,
         alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 10,
+        position: 'relative',
     },
     avatarText: {
-        fontSize: 40,
-        fontFamily: 'Montserrat_700Bold',
-    },
-    verifiedBadge: {
-        position: 'absolute',
-        bottom: 0,
-        right: 0,
-        backgroundColor: '#22c55e',
-        width: 28,
-        height: 28,
-        borderRadius: 14,
-        justifyContent: 'center',
-        alignItems: 'center',
-        borderWidth: 2,
-        borderColor: '#FFFFFF',
-    },
-    studentName: {
         fontSize: 24,
         fontFamily: 'Montserrat_700Bold',
-        marginBottom: 4,
+        letterSpacing: -0.4,
+    },
+    verifiedDot: {
+        position: 'absolute',
+        right: 0,
+        bottom: 0,
+        width: 20,
+        height: 20,
+        borderRadius: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 2,
+        borderColor: '#fff',
+    },
+    name: {
+        fontSize: 20,
+        fontFamily: 'Montserrat_700Bold',
+        letterSpacing: -0.3,
         textAlign: 'center',
     },
-    studentRole: {
-        fontSize: 16,
-        fontFamily: 'Montserrat_500Medium',
-        marginBottom: 8,
-        textAlign: 'center',
-    },
-    locationRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-    },
-    locationText: {
-        fontSize: 14,
-        fontFamily: 'Montserrat_500Medium',
-    },
-    statsRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-around',
-        alignItems: 'center',
-        paddingHorizontal: layout.spacing.xxl,
-        marginBottom: layout.spacing.xl,
-    },
-    statItem: {
-        alignItems: 'center',
-    },
-    statValue: {
-        fontSize: 18,
-        fontFamily: 'Montserrat_700Bold',
-        marginBottom: 2,
-    },
-    statLabel: {
-        fontSize: 12,
-        fontFamily: 'Montserrat_500Medium',
-    },
-    statDivider: {
-        width: 1,
-        height: 24,
-        backgroundColor: '#E5E7EB',
-    },
-    infoSection: {
-        marginBottom: layout.spacing.xl,
-        paddingHorizontal: layout.spacing.xl,
-    },
-    sectionTitle: {
-        fontSize: 18,
-        fontFamily: 'Montserrat_600SemiBold',
-        marginBottom: layout.spacing.xs,
-    },
-    sectionSubtitle: {
-        fontSize: 12,
-        fontFamily: 'Montserrat_500Medium',
-        marginBottom: layout.spacing.md,
-    },
-    infoCard: {
-        borderRadius: layout.borderRadius.lg,
-        padding: layout.spacing.md,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 8,
-        elevation: 2,
-    },
-    infoItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingVertical: layout.spacing.md,
-    },
-    infoIconContainer: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginRight: layout.spacing.md,
-    },
-    infoContent: {
-        flex: 1,
-    },
-    infoLabel: {
-        fontSize: 12,
-        fontFamily: 'Montserrat_500Medium',
-        marginBottom: layout.spacing.xs / 2,
-    },
-    infoValue: {
-        fontSize: 16,
-        fontFamily: 'Montserrat_600SemiBold',
-    },
-    infoDivider: {
-        height: 1,
-        marginLeft: 56,
-    },
-    statusCard: {
-        borderRadius: layout.borderRadius.lg,
-        padding: layout.spacing.md,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 8,
-        elevation: 2,
-    },
-    lastSection: {
-        paddingBottom: layout.spacing.xl,
-    },
-    statusItem: {
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    statusIconContainer: {
-        width: 48,
-        height: 48,
-        borderRadius: 24,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginRight: layout.spacing.md,
-    },
-    statusContent: {
-        flex: 1,
-    },
-    statusLabel: {
-        fontSize: 12,
-        fontFamily: 'Montserrat_500Medium',
-        marginBottom: layout.spacing.xs / 2,
-    },
-    statusValue: {
-        fontSize: 18,
-        fontFamily: 'Montserrat_700Bold',
-    },
-    errorContainer: {
-        padding: layout.spacing.xl,
-        alignItems: 'center',
-    },
-    errorText: {
+    department: {
         fontSize: 14,
         fontFamily: 'Montserrat_400Regular',
         textAlign: 'center',
+    },
+    reg: {
+        marginTop: 2,
+        fontSize: 13,
+        fontFamily: 'Montserrat_500Medium',
+        textAlign: 'center',
+    },
+    statsRow: {
+        flexDirection: 'row',
+        alignItems: 'stretch',
+        paddingVertical: layout.spacing.lg,
+        paddingHorizontal: layout.spacing.md,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+    },
+    statItem: {
+        flex: 1,
+        alignItems: 'center',
+        gap: 4,
+        paddingHorizontal: 6,
+    },
+    statValue: {
+        fontSize: 15,
+        fontFamily: 'Montserrat_700Bold',
+        letterSpacing: -0.2,
+        textAlign: 'center',
+    },
+    statLabel: {
+        fontSize: 11,
+        fontFamily: 'Montserrat_500Medium',
+        textAlign: 'center',
+    },
+    statDivider: {
+        width: StyleSheet.hairlineWidth,
+        alignSelf: 'stretch',
+        marginVertical: 2,
+    },
+    section: {
+        paddingHorizontal: layout.spacing.lg,
+        paddingTop: layout.spacing.lg,
+    },
+    sectionLabel: {
+        fontSize: 11,
+        fontFamily: 'Montserrat_600SemiBold',
+        letterSpacing: 0.6,
+        textTransform: 'uppercase',
+        marginBottom: layout.spacing.sm,
+        paddingHorizontal: 2,
+    },
+    sectionBody: {
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+    },
+    infoRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: 14,
+        gap: 12,
+        minHeight: 58,
+    },
+    infoIcon: {
+        width: 22,
+        textAlign: 'center',
+    },
+    infoText: {
+        flex: 1,
+        gap: 2,
+    },
+    infoLabel: {
+        fontSize: 12,
+        fontFamily: 'Montserrat_400Regular',
+    },
+    infoValue: {
+        fontSize: 15,
+        fontFamily: 'Montserrat_600SemiBold',
+        letterSpacing: -0.2,
+    },
+    skeletonLine: {
+        height: 14,
+        borderRadius: 7,
     },
 });

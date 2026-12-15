@@ -10,7 +10,8 @@ import { getInstructorClasses } from '../services/data';
 import type { Class } from '../lib/supabase';
 
 interface InstructorScheduleScreenProps {
-    onBack: () => void;
+    onBack?: () => void;
+    hideBack?: boolean;
 }
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
@@ -18,7 +19,10 @@ const HEADER_HEIGHT = 200;
 const SHEET_OVERLAP = 50;
 const DAYS_ORDER = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
-export const InstructorScheduleScreen = ({ onBack }: InstructorScheduleScreenProps) => {
+export const InstructorScheduleScreen = ({
+    onBack,
+    hideBack,
+}: InstructorScheduleScreenProps) => {
     const { colors, isDark } = useTheme();
     const insets = useSafeAreaInsets();
 
@@ -30,11 +34,12 @@ export const InstructorScheduleScreen = ({ onBack }: InstructorScheduleScreenPro
 
     useEffect(() => {
         const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
+            if (hideBack || !onBack) return false;
             onBack();
             return true;
         });
         return () => backHandler.remove();
-    }, [onBack]);
+    }, [onBack, hideBack]);
 
     const fetchCourses = async () => {
         try {
@@ -253,7 +258,7 @@ export const InstructorScheduleScreen = ({ onBack }: InstructorScheduleScreenPro
                     </View>
 
                     {/* Content */}
-                    <View style={[styles.contentContainer, { paddingBottom: insets.bottom + layout.spacing.xl }]}>
+                    <View style={[styles.contentContainer, { paddingBottom: insets.bottom + (hideBack ? 120 : layout.spacing.xl) }]}>
                         {loading ? (
                             <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 40 }} />
                         ) : activeTab === 'today' ? (
@@ -321,9 +326,13 @@ export const InstructorScheduleScreen = ({ onBack }: InstructorScheduleScreenPro
             {/* 3. Fixed Header Overlay */}
             <View style={[styles.fixedHeader, { paddingTop: insets.top + layout.spacing.md }]}>
                 <View style={styles.headerContent}>
-                    <TouchableOpacity onPress={onBack} style={styles.backButton}>
-                        <Ionicons name="arrow-back" size={24} color={colors.white} />
-                    </TouchableOpacity>
+                    {hideBack ? (
+                        <View style={{ width: 40 }} />
+                    ) : (
+                        <TouchableOpacity onPress={onBack} style={styles.backButton}>
+                            <Ionicons name="arrow-back" size={24} color={colors.white} />
+                        </TouchableOpacity>
+                    )}
                     <Text style={[styles.headerTitle, { color: colors.white }]}>Schedule</Text>
                     <View style={{ width: 40 }} />
                 </View>

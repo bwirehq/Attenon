@@ -16,7 +16,8 @@ interface InputProps {
     autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
     autoComplete?: string;
     icon?: keyof typeof Ionicons.glyphMap;
-    variant?: 'default' | 'underline';
+    /** @deprecated underline is kept for compatibility; filled is the default look */
+    variant?: 'default' | 'underline' | 'filled';
     editable?: boolean;
 }
 
@@ -31,7 +32,7 @@ export const Input = ({
     autoCapitalize = 'sentences',
     autoComplete,
     icon,
-    variant = 'default',
+    variant = 'filled',
     editable = true,
 }: InputProps) => {
     const { colors, isDark } = useTheme();
@@ -42,42 +43,57 @@ export const Input = ({
     const isPasswordField = secureTextEntry === true;
     const shouldShowPassword = isPasswordField && showPassword;
 
+    const fillIdle = isDark ? colorPalette.grey[800] : colorPalette.grey[100];
+    const fillFocused = isDark ? colorPalette.grey[700] : colorPalette.grey[200];
+    const labelColor = isDark ? colorPalette.grey[300] : colorPalette.grey[600];
+    const iconColor = isFocused && isEditable
+        ? (isDark ? colorPalette.grey[100] : colors.text.primary)
+        : colors.text.secondary;
+
     return (
         <View style={styles.container}>
-            <Text style={[styles.label, { color: colors.text.primary }]}>{label}</Text>
-            <View style={[
-                styles.inputWrapper,
-                isUnderline && styles.inputWrapperUnderline,
-                !isUnderline && {
-                    backgroundColor: isDark ? colors.backgroundSecondary : colors.background,
-                    borderColor: error ? '#EF4444' : (isFocused && isEditable ? (isDark ? colorPalette.grey[100] : colors.text.primary) : colors.border),
-                },
-                isUnderline && {
-                    borderBottomColor: error ? '#EF4444' : (isFocused && isEditable ? (isDark ? colorPalette.grey[100] : colors.text.primary) : colors.border),
-                },
-                !isUnderline && isFocused && isEditable && { backgroundColor: isDark ? colorPalette.grey[800] : colors.white },
-            ]}>
-                {icon && (
-                    <Ionicons 
-                        name={icon} 
-                        size={20} 
-                        color={isFocused && isEditable ? (isDark ? colorPalette.grey[100] : colors.text.primary) : colors.text.secondary}
+            <Text style={[styles.label, { color: labelColor }]}>{label}</Text>
+            <View
+                style={[
+                    styles.inputWrapper,
+                    isUnderline && styles.inputWrapperUnderline,
+                    !isUnderline && {
+                        backgroundColor: isFocused && isEditable ? fillFocused : fillIdle,
+                        borderWidth: 0,
+                    },
+                    !!error && !isUnderline && {
+                        backgroundColor: isDark ? '#3f1d1d' : '#fee2e2',
+                    },
+                    isUnderline && {
+                        borderBottomColor: error
+                            ? '#EF4444'
+                            : (isFocused && isEditable
+                                ? (isDark ? colorPalette.grey[100] : colors.text.primary)
+                                : colors.border),
+                    },
+                ]}
+            >
+                {icon ? (
+                    <Ionicons
+                        name={icon}
+                        size={20}
+                        color={error ? '#EF4444' : iconColor}
                         style={styles.icon}
                     />
-                )}
+                ) : null}
                 <TextInput
                     style={[
                         styles.input,
-                        icon && styles.inputWithIcon,
-                        isUnderline && styles.inputUnderline,
-                        isPasswordField && styles.inputWithPasswordToggle,
+                        icon ? styles.inputWithIcon : null,
+                        isUnderline ? styles.inputUnderline : null,
+                        isPasswordField ? styles.inputWithPasswordToggle : null,
                         { color: colors.text.primary },
-                        !editable && { opacity: 0.6 },
+                        !editable ? { opacity: 0.6 } : null,
                     ]}
                     value={value}
                     onChangeText={onChangeText || (() => {})}
                     placeholder={placeholder}
-                    placeholderTextColor={colors.text.secondary}
+                    placeholderTextColor={isDark ? colorPalette.grey[500] : colorPalette.grey[400]}
                     secureTextEntry={isPasswordField && !shouldShowPassword}
                     keyboardType={keyboardType}
                     autoCapitalize={autoCapitalize}
@@ -86,7 +102,7 @@ export const Input = ({
                     onFocus={() => isEditable && setIsFocused(true)}
                     onBlur={() => isEditable && setIsFocused(false)}
                 />
-                {isPasswordField && (
+                {isPasswordField ? (
                     <TouchableOpacity
                         onPress={() => setShowPassword(!showPassword)}
                         style={styles.passwordToggle}
@@ -98,9 +114,9 @@ export const Input = ({
                             color={colors.text.secondary}
                         />
                     </TouchableOpacity>
-                )}
+                ) : null}
             </View>
-            {error && <Text style={[styles.errorText, { color: '#EF4444' }]}>{error}</Text>}
+            {error ? <Text style={styles.errorText}>{error}</Text> : null}
         </View>
     );
 };
@@ -108,32 +124,36 @@ export const Input = ({
 const styles = StyleSheet.create({
     container: {
         marginBottom: layout.spacing.md,
+        width: '100%',
     },
     label: {
-        fontSize: 14,
-        fontWeight: '500',
-        marginBottom: layout.spacing.xs,
+        fontSize: 13,
+        fontFamily: 'Montserrat_500Medium',
+        marginBottom: layout.spacing.sm,
+        letterSpacing: 0.2,
     },
     inputWrapper: {
         flexDirection: 'row',
         alignItems: 'center',
-        borderWidth: 1,
-        borderRadius: layout.borderRadius.md,
-        paddingHorizontal: layout.spacing.md,
+        borderRadius: layout.screen.actionButtonRadius,
+        paddingHorizontal: layout.spacing.lg,
+        minHeight: layout.screen.actionButtonHeight,
     },
     inputWrapperUnderline: {
         borderWidth: 0,
         borderBottomWidth: 1,
         borderRadius: 0,
         paddingHorizontal: 0,
+        minHeight: 48,
     },
     icon: {
         marginRight: layout.spacing.sm,
     },
     input: {
         flex: 1,
-        height: 52,
+        height: layout.screen.actionButtonHeight,
         fontSize: 16,
+        fontFamily: 'Montserrat_400Regular',
         paddingVertical: 0,
     },
     inputWithIcon: {
@@ -152,6 +172,8 @@ const styles = StyleSheet.create({
     },
     errorText: {
         fontSize: 12,
+        fontFamily: 'Montserrat_400Regular',
+        color: '#EF4444',
         marginTop: layout.spacing.xs,
     },
 });

@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { FaceDetectionResult, checkFaceQuality } from '../services/local-face-detector';
 
 export type ValidationState = 'IDLE' | 'SEARCHING' | 'QUALITY_CHECK' | 'LIVENESS_CHECK' | 'SUCCESS';
@@ -11,7 +11,7 @@ export const useFaceValidation = ({
     enabled,
 }: UseFaceValidationOptions) => {
     const [validationState, setValidationState] = useState<ValidationState>('IDLE');
-    const [currentInstruction, setCurrentInstruction] = useState<string>('Initializing...');
+    const [currentInstruction, setCurrentInstruction] = useState<string>('Starting camera…');
     const [faceResult, setFaceResult] = useState<FaceDetectionResult | null>(null);
     const [error, setError] = useState<string | null>(null);
 
@@ -26,8 +26,18 @@ export const useFaceValidation = ({
     const consecutiveSuccessCount = useRef(0);
     const REQUIRED_SUCCESS_FRAMES = 3;
 
+    // Leave "Starting…" as soon as the camera pipeline is enabled
+    useEffect(() => {
+        if (!enabled) return;
+        if (validationState === 'IDLE') {
+            setValidationState('SEARCHING');
+            setCurrentInstruction('Position your face in the frame');
+        }
+    }, [enabled, validationState]);
+
     const resetValidation = useCallback(() => {
-        setValidationState('IDLE');
+        setValidationState('SEARCHING');
+        setCurrentInstruction('Position your face in the frame');
         setFaceResult(null);
         setError(null);
         consecutiveSuccessCount.current = 0;

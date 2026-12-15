@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
     View,
     Text,
@@ -6,20 +6,33 @@ import {
     TouchableOpacity,
     Image,
     ActivityIndicator,
-    ScrollView,
+    Dimensions,
+    Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { AppSymbol } from '../components/AppSymbol';
+import * as ImagePicker from 'expo-image-picker';
 import { useTheme } from '../theme/useTheme';
 import { colorPalette } from '../theme/colors';
 import { layout } from '../theme/layout';
-import { verifyFace } from '../services/face-api';
+import { verifyFace, type FaceVerifyFailureKind } from '../services/face-api';
 import { logAttendance, getActiveSession } from '../services/data';
 import { getCurrentUser } from '../services/session';
 import { Class } from '../lib/supabase';
-import { Camera, useCameraDevice, useCameraPermission, useFrameProcessor } from 'react-native-vision-camera';
+import {
+    Camera,
+    useCameraPermission,
+    useFrameProcessor,
+    type CameraRuntimeError,
+} from 'react-native-vision-camera';
 import { useFaceDetector } from 'react-native-vision-camera-face-detector';
+import { useAttendanceCameraDevice } from '../hooks/useAttendanceCameraDevice';
 import { useFaceValidation } from '../hooks/useFaceValidation';
+import {
+    captureAttendancePhoto,
+    isBenignSimulatorCameraError,
+} from '../utils/captureAttendancePhoto';
 import { Worklets } from 'react-native-worklets-core';
 
 interface FaceAttendanceScreenProps {
@@ -28,28 +41,42 @@ interface FaceAttendanceScreenProps {
     onComplete: () => void;
 }
 
+const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
+const CAMERA_SIZE = Math.min(SCREEN_W - layout.spacing.lg * 2, SCREEN_H * 0.48, 420);
+
 export const FaceAttendanceScreen = ({ classData, onBack, onComplete }: FaceAttendanceScreenProps) => {
-    const { colors } = useTheme();
+    const { colors, isDark } = useTheme();
     const insets = useSafeAreaInsets();
     const [verifying, setVerifying] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [errorKind, setErrorKind] = useState<FaceVerifyFailureKind | null>(null);
     const [capturedImage, setCapturedImage] = useState<string | null>(null);
     const [success, setSuccess] = useState(false);
     const [isCameraActive, setIsCameraActive] = useState(true);
+    const [deviceWaitTimedOut, setDeviceWaitTimedOut] = useState(false);
 
-    // Vision Camera Setup
-    const device = useCameraDevice('front');
+    const clearError = useCallback(() => {
+        setError(null);
+        setErrorKind(null);
+    }, []);
+
+    const showError = useCallback((message: string, kind: FaceVerifyFailureKind = 'system') => {
+        setError(message);
+        setErrorKind(kind);
+    }, []);
+
+    const device = useAttendanceCameraDevice();
     const { hasPermission, requestPermission } = useCameraPermission();
     const camera = useRef<Camera>(null);
 
-    // Face Detection Setup
     const { detectFaces } = useFaceDetector({
         performanceMode: 'fast',
         classificationMode: 'all',
         minFaceSize: 0.15,
     });
 
-    // Validation Hook
+    const cameraReady = !!device && hasPermission && isCameraActive && !capturedImage && !success;
+
     const {
         validationState,
         currentInstruction,
@@ -57,10 +84,13 @@ export const FaceAttendanceScreen = ({ classData, onBack, onComplete }: FaceAtte
         resetValidation,
         isReadyToCapture,
     } = useFaceValidation({
-        enabled: !capturedImage && hasPermission && !verifying && !success && isCameraActive,
+        enabled: cameraReady && !verifying,
     });
 
-    const runProcessFaces = Worklets.createRunOnJS(processFaces);
+    const runProcessFaces = useMemo(
+        () => Worklets.createRunOnJS(processFaces),
+        [processFaces]
+    );
 
     const frameProcessor = useFrameProcessor((frame) => {
         'worklet';
@@ -68,81 +98,88 @@ export const FaceAttendanceScreen = ({ classData, onBack, onComplete }: FaceAtte
         runProcessFaces(faces, frame.width, frame.height);
     }, [detectFaces, runProcessFaces]);
 
-    // Request permission on mount
     useEffect(() => {
         if (!hasPermission) {
             requestPermission();
         }
-    }, [hasPermission]);
+    }, [hasPermission, requestPermission]);
 
-    const handleTakePicture = React.useCallback(async () => {
+    // Don't spin forever if the front camera never appears (simulator / denied hardware)
+    useEffect(() => {
+        if (device || !hasPermission) {
+            setDeviceWaitTimedOut(false);
+            return;
+        }
+        const t = setTimeout(() => setDeviceWaitTimedOut(true), 3500);
+        return () => clearTimeout(t);
+    }, [device, hasPermission]);
+
+    const handleCameraError = useCallback((err: CameraRuntimeError) => {
+        if (isBenignSimulatorCameraError(err)) {
+            // FigCaptureSessionSimulator posts -11800/-12782 under MockMyCam; preview still works.
+            return;
+        }
+        console.warn('[FaceAttendance] Camera error:', err);
+        showError(err.message || 'Camera error', 'system');
+    }, [showError]);
+
+    const handleTakePicture = useCallback(async () => {
         if (!camera.current || verifying || !isCameraActive) return;
 
-        setError(null);
-
+        clearError();
         try {
-            console.log('[FaceAttendance] Taking photo...');
-            const photo = await camera.current.takePhoto({
-                flash: 'off',
-                enableShutterSound: false,
-            });
-
-            console.log('[FaceAttendance] Photo taken:', {
-                path: photo.path,
-                width: photo.width,
-                height: photo.height,
-            });
-
-            // Only deactivate camera AFTER photo is successfully taken
-            const imageUri = `file://${photo.path}`;
-            console.log('[FaceAttendance] Setting captured image URI:', imageUri);
-            setCapturedImage(imageUri);
+            const photo = await captureAttendancePhoto(camera.current);
+            setCapturedImage(`file://${photo.path}`);
             setIsCameraActive(false);
-        } catch (err: any) {
+        } catch (err) {
             console.error('[FaceAttendance] Capture error:', err);
-            setError('Failed to take picture. Please try again.');
+            showError('Failed to take picture. Please try again.', 'system');
         }
-    }, [verifying, isCameraActive]);
+    }, [verifying, isCameraActive, clearError, showError]);
 
-    // Auto-capture when liveness check passes
     useEffect(() => {
         if (isReadyToCapture && !capturedImage && !verifying && !success && isCameraActive) {
             handleTakePicture();
         }
     }, [isReadyToCapture, capturedImage, verifying, success, isCameraActive, handleTakePicture]);
 
-    // If no class data, show error (should not happen)
-    if (!classData) {
-        return (
-            <View style={[styles.container, { backgroundColor: colors.background, justifyContent: 'center', alignItems: 'center' }]}>
-                <Text style={{ color: colors.text.primary }}>No class selected.</Text>
-                <TouchableOpacity onPress={onBack} style={{ marginTop: 20 }}>
-                    <Text style={{ color: colors.primary }}>Go Back</Text>
-                </TouchableOpacity>
-            </View>
-        );
-    }
-
-
-
-
-
     const handleRetake = () => {
         setCapturedImage(null);
-        setError(null);
+        clearError();
         setVerifying(false);
         setIsCameraActive(true);
         resetValidation();
     };
 
+    const handlePickPhoto = useCallback(async () => {
+        clearError();
+        try {
+            const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+            if (!perm.granted) {
+                showError('Photo library permission is required to continue without a camera.', 'system');
+                return;
+            }
+            const result = await ImagePicker.launchImageLibraryAsync({
+                mediaTypes: ['images'],
+                allowsEditing: true,
+                aspect: [1, 1],
+                quality: 0.85,
+            });
+            if (result.canceled || !result.assets?.[0]?.uri) return;
+            setCapturedImage(result.assets[0].uri);
+            setIsCameraActive(false);
+        } catch (err) {
+            console.error('[FaceAttendance] Pick photo error:', err);
+            showError('Could not open photo library.', 'system');
+        }
+    }, [clearError, showError]);
+
     const handleVerifyAndMark = async () => {
-        if (!capturedImage) return;
+        if (!capturedImage || !classData) return;
 
-        console.log('[FaceAttendance] Starting verification with image:', capturedImage);
         setVerifying(true);
-        setError(null);
+        clearError();
 
-        // Create a timeout promise
         const timeoutPromise = new Promise((_, reject) =>
             setTimeout(() => reject(new Error('TIMEOUT')), 15000)
         );
@@ -150,34 +187,34 @@ export const FaceAttendanceScreen = ({ classData, onBack, onComplete }: FaceAtte
         try {
             const currentUser = await getCurrentUser();
             if (!currentUser) {
-                setError('Session expired. Please log in again.');
+                showError('Your session expired. Please log in again.', 'auth');
                 setVerifying(false);
                 return;
             }
 
-            console.log('[FaceAttendance] Calling verifyFace API...');
-            // 1. Verify Face with timeout
-            const verification = await Promise.race([
+            const verification = (await Promise.race([
                 verifyFace(capturedImage, classData.id),
-                timeoutPromise
-            ]) as any;
-            console.log('[FaceAttendance] Verification result:', verification);
+                timeoutPromise,
+            ])) as Awaited<ReturnType<typeof verifyFace>>;
 
             if (!verification.success || !verification.match) {
-                setError(verification.error || 'Face not recognized. Please try again.');
+                showError(
+                    verification.error ||
+                        verification.message ||
+                        'Face not recognized. Retake your photo and try again.',
+                    verification.failureKind ?? 'no_match',
+                );
                 setVerifying(false);
                 return;
             }
 
-            // 2. Check for active session again to be safe
             const activeSession = await getActiveSession(classData.id);
             if (!activeSession || !activeSession.is_active) {
-                setError('No active attendance session found for this class.');
+                showError('No active attendance session for this class right now.', 'system');
                 setVerifying(false);
                 return;
             }
 
-            // 3. Log Attendance
             const result = await logAttendance(
                 currentUser.id,
                 classData.id,
@@ -188,159 +225,270 @@ export const FaceAttendanceScreen = ({ classData, onBack, onComplete }: FaceAtte
 
             if (result) {
                 setSuccess(true);
-                // No auto-redirect - user will tap Continue
             } else {
-                setError('Failed to mark attendance in database.');
+                showError("Couldn't save attendance. Please try again.", 'system');
             }
-
         } catch (err: any) {
             console.error('Attendance error:', err);
             if (err.message === 'TIMEOUT') {
-                setError('Request timed out. Please check your connection and try again.');
+                showError('Request timed out. Check your connection and try again.', 'network');
             } else {
-                setError('An unexpected error occurred.');
+                showError('Something went wrong. Please try again.', 'system');
             }
         } finally {
             setVerifying(false);
         }
     };
 
-    return (
-        <View style={[styles.container, { backgroundColor: colors.background }]}>
-            {/* Header */}
-            <View style={[styles.headerSection, { paddingTop: insets.top + layout.spacing.md, backgroundColor: colors.black }]}>
-                <TouchableOpacity onPress={onBack} style={styles.backButton}>
-                    <Ionicons name="close" size={24} color={colors.white} />
+    const verificationFailed = !!error && !!capturedImage && !success;
+    const canRetryVerify =
+        verificationFailed && (errorKind === 'system' || errorKind === 'network');
+
+    const pageBg = isDark ? colorPalette.grey[950] : '#F3F4F6';
+    const surface = isDark ? colorPalette.grey[900] : '#FFFFFF';
+    const ink = isDark ? '#FFFFFF' : '#111111';
+    const muted = isDark ? colorPalette.grey[400] : colorPalette.grey[500];
+    const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
+
+    const ringColor =
+        validationState === 'SUCCESS'
+            ? '#22C55E'
+            : validationState === 'LIVENESS_CHECK'
+                ? colorPalette.frozenLake[500]
+                : error
+                    ? colors.error
+                    : hairline;
+
+    if (!classData) {
+        return (
+            <View style={[styles.container, { backgroundColor: pageBg, justifyContent: 'center', alignItems: 'center' }]}>
+                <Text style={{ color: ink, fontFamily: 'Montserrat_600SemiBold' }}>No class selected.</Text>
+                <TouchableOpacity onPress={onBack} style={{ marginTop: 20 }}>
+                    <Text style={{ color: colorPalette.frozenLake[500], fontFamily: 'Montserrat_600SemiBold' }}>Go Back</Text>
                 </TouchableOpacity>
-                <Text style={[styles.headerTitle, { color: colors.white }]}>Mark Attendance</Text>
-                <View style={{ width: 40 }} />
+            </View>
+        );
+    }
+
+    const noCamera = !device && deviceWaitTimedOut;
+    const statusText = capturedImage
+        ? 'Review your photo'
+        : !hasPermission
+            ? 'Camera permission needed'
+            : noCamera
+                ? Platform.OS === 'ios'
+                    ? 'No virtual camera yet — arm MockMyCam (Mac webcam), then relaunch'
+                    : 'No camera found — pick a photo to continue'
+                : !device
+                    ? 'Starting camera…'
+                    : currentInstruction;
+
+    return (
+        <View style={[styles.container, { backgroundColor: pageBg }]}>
+            <View style={[styles.header, { paddingTop: insets.top + layout.spacing.sm, backgroundColor: colors.black }]}>
+                <TouchableOpacity onPress={onBack} style={styles.headerSide} hitSlop={12}>
+                    <AppSymbol
+                        name="xmark"
+                        size={18}
+                        tintColor="#fff"
+                        weight="semibold"
+                        fallback={<Ionicons name="close" size={22} color="#fff" />}
+                    />
+                </TouchableOpacity>
+                <Text style={styles.headerTitle}>Mark Attendance</Text>
+                <View style={styles.headerSide} />
             </View>
 
-            {/* Content */}
-            <View style={[styles.contentSection, { backgroundColor: colors.white }]}>
-                <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 20 }]}>
+            <View style={[styles.body, { backgroundColor: surface }]}>
+                <View style={styles.classBlock}>
+                    <Text style={[styles.courseCode, { color: muted }]}>{classData.course_code}</Text>
+                    <Text style={[styles.classTitle, { color: ink }]} numberOfLines={2}>
+                        {classData.title}
+                    </Text>
+                </View>
 
-                    {/* Class Info */}
-                    <View style={styles.classInfo}>
-                        <Text style={styles.courseCode}>{classData.course_code}</Text>
-                        <Text style={styles.classTitle}>{classData.title}</Text>
-                    </View>
-
-                    {success ? (
-                        <View style={styles.successContainer}>
-                            <View style={styles.successIconWrapper}>
-                                <View style={styles.successIconCircle}>
-                                    <Ionicons name="checkmark" size={60} color="#fff" />
-                                </View>
-                            </View>
-                            <Text style={styles.successText}>Attendance Marked!</Text>
-                            <Text style={styles.successSubtext}>
-                                Your attendance for {classData.course_code} - {classData.title} has been recorded successfully.
-                            </Text>
-                            <TouchableOpacity
-                                style={styles.continueButton}
-                                onPress={onComplete}
-                                activeOpacity={0.8}
-                            >
-                                <Text style={styles.continueButtonText}>Continue</Text>
-                                <Ionicons name="arrow-forward" size={20} color="#fff" />
-                            </TouchableOpacity>
+                {success ? (
+                    <View style={styles.successBlock}>
+                        <View style={styles.successCircle}>
+                            <Ionicons name="checkmark" size={48} color="#fff" />
                         </View>
-                    ) : (
-                        <>
-                            {/* Face Preview */}
-                            <View style={[styles.previewContainer, error ? { borderColor: colors.error } : {}]}>
-                                {capturedImage ? (
-                                    <Image source={{ uri: capturedImage }} style={styles.previewImage} />
-                                ) : !device ? (
-                                    <ActivityIndicator size="large" color={colors.primary} />
-                                ) : hasPermission ? (
-                                    <Camera
-                                        ref={camera}
-                                        style={styles.previewImage}
-                                        device={device}
-                                        isActive={isCameraActive && !success}
-                                        photo={true}
-                                        frameProcessor={frameProcessor}
-                                    />
-                                ) : (
-                                    <View style={styles.placeholderContainer}>
-                                        <Ionicons name="camera-outline" size={60} color={colorPalette.grey[400]} />
-                                        <Text style={styles.placeholderText}>Camera Access Required</Text>
-                                        <TouchableOpacity onPress={requestPermission} style={{ marginTop: 10 }}>
-                                            <Text style={{ color: colors.primary }}>Grant Permission</Text>
-                                        </TouchableOpacity>
-                                    </View>
-                                )}
-                            </View>
-
-                            {error && (
-                                <View style={styles.errorContainer}>
-                                    <Ionicons name="alert-circle" size={20} color={colors.error} />
-                                    <Text style={[styles.errorText, { color: colors.error }]}>{error}</Text>
+                        <Text style={[styles.successTitle, { color: ink }]}>Attendance marked</Text>
+                        <Text style={[styles.successBody, { color: muted }]}>
+                            {classData.course_code} · {classData.title}
+                        </Text>
+                        <TouchableOpacity style={styles.primaryBtn} onPress={onComplete} activeOpacity={0.85}>
+                            <Text style={styles.primaryBtnText}>Continue</Text>
+                            <Ionicons name="arrow-forward" size={18} color="#fff" />
+                        </TouchableOpacity>
+                    </View>
+                ) : (
+                    <>
+                        <View style={[styles.cameraRing, { borderColor: ringColor, width: CAMERA_SIZE, height: CAMERA_SIZE }]}>
+                            {capturedImage ? (
+                                <Image source={{ uri: capturedImage }} style={styles.cameraFill} />
+                            ) : !hasPermission ? (
+                                <View style={styles.cameraPlaceholder}>
+                                    <Ionicons name="camera-outline" size={48} color={muted} />
+                                    <Text style={[styles.placeholderText, { color: muted }]}>
+                                        Allow camera access to continue
+                                    </Text>
                                 </View>
+                            ) : !device ? (
+                                <View style={styles.cameraPlaceholder}>
+                                    {deviceWaitTimedOut ? (
+                                        <>
+                                            <Ionicons name="videocam-off-outline" size={48} color={muted} />
+                                            <Text style={[styles.placeholderText, { color: muted }]}>
+                                                {Platform.OS === 'ios'
+                                                    ? 'Waiting for Mac camera (MockMyCam / SimCam)'
+                                                    : 'No camera found'}
+                                            </Text>
+                                            <TouchableOpacity
+                                                onPress={() => {
+                                                    setDeviceWaitTimedOut(false);
+                                                    requestPermission();
+                                                }}
+                                                style={styles.retryLink}
+                                            >
+                                                <Text style={styles.retryLinkText}>Scan again</Text>
+                                            </TouchableOpacity>
+                                            <TouchableOpacity onPress={handlePickPhoto} style={styles.retryLink}>
+                                                <Text style={[styles.retryLinkText, { color: muted }]}>
+                                                    Or choose a photo
+                                                </Text>
+                                            </TouchableOpacity>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <ActivityIndicator size="large" color={ink} />
+                                            <Text style={[styles.placeholderText, { color: muted }]}>
+                                                Starting camera…
+                                            </Text>
+                                        </>
+                                    )}
+                                </View>
+                            ) : (
+                                <Camera
+                                    ref={camera}
+                                    style={styles.cameraFill}
+                                    device={device}
+                                    isActive={isCameraActive && !success}
+                                    photo
+                                    video
+                                    frameProcessor={frameProcessor}
+                                    onError={handleCameraError}
+                                />
                             )}
 
-                            <Text style={[styles.instructions, { color: validationState === 'SUCCESS' ? colorPalette.frozenLake[500] : colors.text.secondary }]}>
-                                {capturedImage ? 'Review capture' : (currentInstruction || 'Position your face in the frame')}
-                            </Text>
-                            {/* Actions */}
-                            <View style={styles.actions}>
-                                {!capturedImage ? (
-                                    hasPermission ? (
-                                        <TouchableOpacity
-                                            style={[styles.verifyButton, { backgroundColor: colorPalette.frozenLake[600], opacity: (isReadyToCapture || !capturedImage) ? 1 : 0.5 }]}
-                                            onPress={() => {
-                                                if (!capturedImage) handleTakePicture();
-                                                else handleVerifyAndMark();
-                                            }}
-                                            disabled={verifying}
-                                        >
-                                            {verifying ? (
-                                                <ActivityIndicator color={colors.white} />
-                                            ) : (
-                                                <>
-                                                    <Ionicons name="checkmark-circle-outline" size={24} color={colors.white} />
-                                                    <Text style={[styles.buttonText, { color: colors.white }]}>Mark Attendance</Text>
-                                                </>
-                                            )}
-                                        </TouchableOpacity>
-                                    ) : (
-                                        <TouchableOpacity
-                                            style={[styles.captureButton, { backgroundColor: colors.primary }]}
-                                            onPress={requestPermission}
-                                        >
-                                            <Text style={[styles.buttonText, { color: colors.white }]}>Allow Camera</Text>
-                                        </TouchableOpacity>
-                                    )
+                            {verifying ? (
+                                <View style={styles.busyOverlay}>
+                                    <ActivityIndicator size="large" color="#fff" />
+                                    <Text style={styles.busyText}>Verifying…</Text>
+                                </View>
+                            ) : null}
+                        </View>
+
+                        <Text style={[styles.status, { color: validationState === 'SUCCESS' ? '#16A34A' : muted }]}>
+                            {statusText}
+                        </Text>
+
+                        {error ? (
+                            <View style={styles.errorBox}>
+                                <Ionicons name="alert-circle" size={18} color={colors.error} />
+                                <Text style={[styles.errorText, { color: colors.error }]}>{error}</Text>
+                            </View>
+                        ) : null}
+
+                        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+                            {!capturedImage ? (
+                                noCamera ? (
+                                    <TouchableOpacity
+                                        style={styles.primaryBtn}
+                                        onPress={handlePickPhoto}
+                                        activeOpacity={0.85}
+                                    >
+                                        <Ionicons name="images-outline" size={22} color="#fff" />
+                                        <Text style={styles.primaryBtnText}>Choose Photo</Text>
+                                    </TouchableOpacity>
+                                ) : hasPermission ? (
+                                    <TouchableOpacity
+                                        style={[
+                                            styles.primaryBtn,
+                                            { opacity: !device || verifying ? 0.5 : 1 },
+                                        ]}
+                                        onPress={handleTakePicture}
+                                        disabled={!device || verifying}
+                                        activeOpacity={0.85}
+                                    >
+                                        <Ionicons name="scan-outline" size={22} color="#fff" />
+                                        <Text style={styles.primaryBtnText}>Capture & Mark</Text>
+                                    </TouchableOpacity>
                                 ) : (
-                                    <>
+                                    <TouchableOpacity
+                                        style={styles.primaryBtn}
+                                        onPress={requestPermission}
+                                        activeOpacity={0.85}
+                                    >
+                                        <Ionicons name="camera-outline" size={22} color="#fff" />
+                                        <Text style={styles.primaryBtnText}>Allow Camera</Text>
+                                    </TouchableOpacity>
+                                )
+                            ) : verificationFailed ? (
+                                <>
+                                    <TouchableOpacity
+                                        style={[styles.primaryBtn, { opacity: verifying ? 0.7 : 1 }]}
+                                        onPress={handleRetake}
+                                        disabled={verifying}
+                                        activeOpacity={0.85}
+                                    >
+                                        <Ionicons name="camera-reverse-outline" size={22} color="#fff" />
+                                        <Text style={styles.primaryBtnText}>Retake photo</Text>
+                                    </TouchableOpacity>
+                                    {canRetryVerify ? (
                                         <TouchableOpacity
-                                            style={[styles.verifyButton, { backgroundColor: colors.primary, opacity: verifying ? 0.7 : 1 }]}
+                                            style={styles.secondaryBtn}
                                             onPress={handleVerifyAndMark}
                                             disabled={verifying}
                                         >
                                             {verifying ? (
-                                                <ActivityIndicator color={colors.white} />
+                                                <ActivityIndicator color={muted} />
                                             ) : (
-                                                <Text style={[styles.buttonText, { color: colors.white }]}>Verify & Mark Attendance</Text>
+                                                <Text style={[styles.secondaryBtnText, { color: muted }]}>
+                                                    Try again without retaking
+                                                </Text>
                                             )}
                                         </TouchableOpacity>
-
-                                        <TouchableOpacity
-                                            style={styles.retakeButton}
-                                            onPress={handleRetake}
-                                            disabled={verifying}
-                                        >
-                                            <Text style={styles.retakeText}>Retake Photo</Text>
-                                        </TouchableOpacity>
-                                    </>
-                                )}
-                            </View>
-                        </>
-                    )}
-
-                </ScrollView>
+                                    ) : null}
+                                </>
+                            ) : (
+                                <>
+                                    <TouchableOpacity
+                                        style={[styles.primaryBtn, { opacity: verifying ? 0.7 : 1 }]}
+                                        onPress={handleVerifyAndMark}
+                                        disabled={verifying}
+                                        activeOpacity={0.85}
+                                    >
+                                        {verifying ? (
+                                            <ActivityIndicator color="#fff" />
+                                        ) : (
+                                            <>
+                                                <Ionicons name="checkmark-circle-outline" size={22} color="#fff" />
+                                                <Text style={styles.primaryBtnText}>Verify & Mark</Text>
+                                            </>
+                                        )}
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        style={styles.secondaryBtn}
+                                        onPress={handleRetake}
+                                        disabled={verifying}
+                                    >
+                                        <Text style={[styles.secondaryBtnText, { color: muted }]}>Retake photo</Text>
+                                    </TouchableOpacity>
+                                </>
+                            )}
+                        </View>
+                    </>
+                )}
             </View>
         </View>
     );
@@ -350,190 +498,176 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
     },
-    headerSection: {
+    header: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: layout.spacing.xl,
-        paddingBottom: layout.spacing.xl * 2,
+        paddingHorizontal: layout.spacing.lg,
+        paddingBottom: layout.spacing.lg,
     },
-    backButton: {
+    headerSide: {
         width: 40,
         height: 40,
+        alignItems: 'center',
         justifyContent: 'center',
-        alignItems: 'flex-start',
     },
     headerTitle: {
-        fontSize: 18,
-        fontFamily: 'Montserrat_700Bold',
         flex: 1,
         textAlign: 'center',
+        fontSize: 17,
+        fontFamily: 'Montserrat_700Bold',
+        color: '#fff',
+        letterSpacing: -0.2,
     },
-    contentSection: {
+    body: {
         flex: 1,
-        marginTop: -30,
-        borderTopLeftRadius: 30,
-        borderTopRightRadius: 30,
-        overflow: 'hidden',
-    },
-    content: {
-        padding: layout.spacing.xl,
+        marginTop: -18,
+        borderTopLeftRadius: 28,
+        borderTopRightRadius: 28,
+        paddingTop: layout.spacing.lg,
         alignItems: 'center',
     },
-    classInfo: {
+    classBlock: {
         alignItems: 'center',
-        marginBottom: layout.spacing.xl,
-        marginTop: layout.spacing.md,
+        paddingHorizontal: layout.spacing.xl,
+        marginBottom: layout.spacing.lg,
+        gap: 4,
     },
     courseCode: {
-        fontSize: 14,
+        fontSize: 12,
         fontFamily: 'Montserrat_700Bold',
-        color: colorPalette.frozenLake[600],
-        marginBottom: 4,
-        backgroundColor: colorPalette.frozenLake[100],
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 4,
+        letterSpacing: 0.6,
+        textTransform: 'uppercase',
     },
     classTitle: {
-        fontSize: 20,
-        fontFamily: 'Montserrat_600SemiBold',
+        fontSize: 22,
+        fontFamily: 'Montserrat_700Bold',
         textAlign: 'center',
+        letterSpacing: -0.4,
     },
-    previewContainer: {
-        width: 250,
-        height: 250,
-        borderRadius: 20,
-        backgroundColor: '#f5f5f5',
+    cameraRing: {
+        borderRadius: CAMERA_SIZE / 2,
+        borderWidth: 3,
         overflow: 'hidden',
-        marginBottom: layout.spacing.lg,
-        borderWidth: 2,
-        borderColor: '#eee',
+        backgroundColor: '#111',
         justifyContent: 'center',
         alignItems: 'center',
     },
-    previewImage: {
+    cameraFill: {
         width: '100%',
         height: '100%',
     },
-    placeholderContainer: {
+    cameraPlaceholder: {
+        ...StyleSheet.absoluteFillObject,
         alignItems: 'center',
-        gap: 10,
+        justifyContent: 'center',
+        gap: 12,
+        paddingHorizontal: 24,
+        backgroundColor: colorPalette.grey[100],
     },
     placeholderText: {
-        fontFamily: 'Montserrat_400Regular',
-        color: '#999',
-    },
-    actions: {
-        width: '100%',
-        gap: layout.spacing.md,
-    },
-    captureButton: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        height: 56,
-        borderRadius: 28,
-        gap: 10,
-    },
-    verifyButton: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        height: 56,
-        borderRadius: 28,
-        gap: 10,
-    },
-    buttonText: {
-        fontSize: 16,
-        fontFamily: 'Montserrat_700Bold',
-    },
-    retakeButton: {
-        alignItems: 'center',
-        padding: 10,
-    },
-    retakeText: {
-        fontFamily: 'Montserrat_600SemiBold',
-        color: '#666',
-    },
-    instructions: {
         fontSize: 14,
         fontFamily: 'Montserrat_500Medium',
-        marginBottom: layout.spacing.lg,
         textAlign: 'center',
-        paddingHorizontal: 20,
     },
-    errorContainer: {
+    retryLink: {
+        marginTop: 4,
+        padding: 8,
+    },
+    retryLinkText: {
+        fontFamily: 'Montserrat_600SemiBold',
+        color: colorPalette.frozenLake[600],
+        fontSize: 14,
+    },
+    busyOverlay: {
+        ...StyleSheet.absoluteFillObject,
+        backgroundColor: 'rgba(0,0,0,0.55)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 12,
+    },
+    busyText: {
+        color: '#fff',
+        fontFamily: 'Montserrat_600SemiBold',
+        fontSize: 15,
+    },
+    status: {
+        marginTop: layout.spacing.lg,
+        fontSize: 15,
+        fontFamily: 'Montserrat_600SemiBold',
+        textAlign: 'center',
+        paddingHorizontal: layout.spacing.xl,
+    },
+    errorBox: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
         backgroundColor: '#FEE2E2',
         padding: 12,
-        borderRadius: 8,
-        marginBottom: 20,
-        width: '100%',
+        borderRadius: 12,
+        marginTop: layout.spacing.md,
+        marginHorizontal: layout.spacing.lg,
+        alignSelf: 'stretch',
     },
     errorText: {
+        flex: 1,
         fontFamily: 'Montserrat_500Medium',
-        flex: 1,
-        fontSize: 14,
+        fontSize: 13,
     },
-    successContainer: {
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 40,
-        gap: 20,
-        flex: 1,
+    footer: {
+        marginTop: 'auto',
+        width: '100%',
+        paddingHorizontal: layout.spacing.lg,
+        paddingTop: layout.spacing.lg,
+        gap: 10,
     },
-    successIconWrapper: {
-        marginBottom: 10,
-    },
-    successIconCircle: {
-        width: 100,
-        height: 100,
-        borderRadius: 50,
-        backgroundColor: '#22C55E',
-        alignItems: 'center',
-        justifyContent: 'center',
-        shadowColor: '#22C55E',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
-        shadowRadius: 10,
-        elevation: 8,
-    },
-    successText: {
-        fontSize: 26,
-        fontFamily: 'Montserrat_700Bold',
-        color: '#16A34A',
-        textAlign: 'center',
-    },
-    successSubtext: {
-        fontSize: 15,
-        fontFamily: 'Montserrat_400Regular',
-        color: '#666',
-        textAlign: 'center',
-        lineHeight: 22,
-        paddingHorizontal: 10,
-    },
-    continueButton: {
+    primaryBtn: {
+        height: 56,
+        borderRadius: 999,
+        backgroundColor: '#111111',
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        backgroundColor: '#22C55E',
-        paddingVertical: 16,
-        paddingHorizontal: 40,
-        borderRadius: 30,
-        marginTop: 20,
         gap: 10,
-        shadowColor: '#22C55E',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
-        shadowRadius: 8,
-        elevation: 6,
     },
-    continueButtonText: {
+    primaryBtnText: {
+        color: '#fff',
         fontSize: 16,
         fontFamily: 'Montserrat_700Bold',
-        color: '#fff',
+    },
+    secondaryBtn: {
+        alignItems: 'center',
+        paddingVertical: 12,
+    },
+    secondaryBtnText: {
+        fontFamily: 'Montserrat_600SemiBold',
+        fontSize: 14,
+    },
+    successBlock: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: layout.spacing.xl,
+        gap: 12,
+        width: '100%',
+    },
+    successCircle: {
+        width: 88,
+        height: 88,
+        borderRadius: 44,
+        backgroundColor: '#22C55E',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 8,
+    },
+    successTitle: {
+        fontSize: 24,
+        fontFamily: 'Montserrat_700Bold',
+        letterSpacing: -0.3,
+    },
+    successBody: {
+        fontSize: 14,
+        fontFamily: 'Montserrat_400Regular',
+        textAlign: 'center',
+        marginBottom: 16,
     },
 });

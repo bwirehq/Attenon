@@ -4,6 +4,7 @@ import {
     Text,
     StyleSheet,
     TouchableOpacity,
+    Pressable,
     ScrollView,
     RefreshControl,
     BackHandler,
@@ -15,6 +16,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '../theme/useTheme';
 import { colorPalette } from '../theme/colors';
 import { layout } from '../theme/layout';
+import { attendanceStatusLabel, attendanceStatusVisual, brandAccent } from '../theme/status';
 import { getCurrentUser } from '../services/session';
 import { supabase } from '../lib/supabase';
 import type { Class } from '../lib/supabase';
@@ -34,23 +36,41 @@ interface CourseStats {
     percentage: number;
 }
 
+type DetailTab = 'overview' | 'history';
+
 interface StudentCourseAttendanceScreenProps {
     course: Class;
     onBack: () => void;
 }
 
-const PURE_GREEN = '#22C55E';
-
-export const StudentCourseAttendanceScreen = ({ course, onBack }: StudentCourseAttendanceScreenProps) => {
+export const StudentCourseAttendanceScreen = ({
+    course,
+    onBack,
+}: StudentCourseAttendanceScreenProps) => {
     const { colors, isDark } = useTheme();
     const insets = useSafeAreaInsets();
     const shimmerAnimation = useRef(new Animated.Value(0)).current;
+    const filterX = useRef(new Animated.Value(0)).current;
+    const [filterTrackWidth, setFilterTrackWidth] = useState(0);
 
     const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
-    const [stats, setStats] = useState<CourseStats>({ total: 0, present: 0, late: 0, absent: 0, percentage: 0 });
+    const [stats, setStats] = useState<CourseStats>({
+        total: 0,
+        present: 0,
+        late: 0,
+        absent: 0,
+        percentage: 0,
+    });
     const [loading, setLoading] = useState(true);
     const [isInitialLoad, setIsInitialLoad] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
+    const [tab, setTab] = useState<DetailTab>('overview');
+
+    const tabs: { id: DetailTab; label: string }[] = [
+        { id: 'overview', label: 'Overview' },
+        { id: 'history', label: 'History' },
+    ];
+    const tabIndex = Math.max(0, tabs.findIndex((t) => t.id === tab));
 
     const CACHE_KEY = `@course_attendance_${course.id}`;
 
@@ -63,21 +83,35 @@ export const StudentCourseAttendanceScreen = ({ course, onBack }: StudentCourseA
     }, [onBack]);
 
     useEffect(() => {
-        Animated.loop(
+        const animation = Animated.loop(
             Animated.sequence([
                 Animated.timing(shimmerAnimation, {
                     toValue: 1,
-                    duration: 1500,
+                    duration: 1400,
                     useNativeDriver: true,
                 }),
                 Animated.timing(shimmerAnimation, {
                     toValue: 0,
-                    duration: 1500,
+                    duration: 1400,
                     useNativeDriver: true,
                 }),
             ])
-        ).start();
+        );
+        animation.start();
+        return () => animation.stop();
     }, []);
+
+    useEffect(() => {
+        if (filterTrackWidth <= 0) return;
+        const slot = filterTrackWidth / tabs.length;
+        Animated.spring(filterX, {
+            toValue: tabIndex * slot,
+            useNativeDriver: true,
+            damping: 20,
+            stiffness: 260,
+            mass: 0.75,
+        }).start();
+    }, [tabIndex, filterTrackWidth, filterX, tabs.length]);
 
     const loadCachedData = async () => {
         try {
@@ -85,7 +119,9 @@ export const StudentCourseAttendanceScreen = ({ course, onBack }: StudentCourseA
             if (cached) {
                 const parsed = JSON.parse(cached);
                 setAttendance(parsed.attendance || []);
-                setStats(parsed.stats || { total: 0, present: 0, late: 0, absent: 0, percentage: 0 });
+                setStats(
+                    parsed.stats || { total: 0, present: 0, late: 0, absent: 0, percentage: 0 }
+                );
                 setLoading(false);
                 setIsInitialLoad(false);
             }
@@ -117,18 +153,22 @@ export const StudentCourseAttendanceScreen = ({ course, onBack }: StudentCourseA
             setAttendance(records);
 
             const total = records.length;
-            const present = records.filter(r => r.status === 'present').length;
-            const late = records.filter(r => r.status === 'late').length;
-            const absent = records.filter(r => r.status === 'absent').length;
-            const percentage = total > 0 ? Math.round(((present + late) / total) * 100) : 0;
+            const present = records.filter((r) => r.status === 'present').length;
+            const late = records.filter((r) => r.status === 'late').length;
+            const absent = records.filter((r) => r.status === 'absent').length;
+            const percentage =
+                total > 0 ? Math.round(((present + late) / total) * 100) : 0;
 
             const newStats = { total, present, late, absent, percentage };
             setStats(newStats);
 
-            await AsyncStorage.setItem(CACHE_KEY, JSON.stringify({
-                attendance: records,
-                stats: newStats,
-            }));
+            await AsyncStorage.setItem(
+                CACHE_KEY,
+                JSON.stringify({
+                    attendance: records,
+                    stats: newStats,
+                })
+            );
         } catch (error) {
             console.error('Error fetching attendance:', error);
         } finally {
@@ -159,209 +199,292 @@ export const StudentCourseAttendanceScreen = ({ course, onBack }: StudentCourseA
     const formatTime = (dateString: string) => {
         const date = new Date(dateString);
         return date.toLocaleTimeString('en-US', {
-            hour: '2-digit',
+            hour: 'numeric',
             minute: '2-digit',
             hour12: true,
         });
     };
 
-    const getStatusColor = (status: string) => {
-        if (status === 'present') return PURE_GREEN;
-        if (status === 'late') return '#F59E0B';
-        return '#EF4444';
-    };
+    const sheetBg = isDark ? colorPalette.grey[900] : colors.white;
+    const pageFill = sheetBg;
+    const ink = isDark ? '#FFFFFF' : '#111111';
+    const muted = isDark ? colorPalette.grey[400] : colorPalette.grey[500];
+    const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
+    const accent = isDark ? brandAccent.dark : brandAccent.light;
 
-    const getStatusBgColor = (status: string) => {
-        if (status === 'present') return isDark ? 'rgba(34, 197, 94, 0.15)' : 'rgba(34, 197, 94, 0.1)';
-        if (status === 'late') return isDark ? 'rgba(245, 158, 11, 0.15)' : 'rgba(245, 158, 11, 0.1)';
-        return isDark ? 'rgba(239, 68, 68, 0.15)' : 'rgba(239, 68, 68, 0.1)';
-    };
+    const presentColor = isDark ? '#4ADE80' : '#1F9D5C';
+    const lateColor = isDark ? '#FBBF24' : '#C97C06';
+    const absentColor = isDark ? '#F87171' : '#DC3E42';
 
-    const getStatusIcon = (status: string) => {
-        if (status === 'present') return 'checkmark-circle';
-        if (status === 'late') return 'time';
-        return 'close-circle';
-    };
-
-    const getPercentageColor = (percentage: number) => {
-        if (percentage >= 75) return PURE_GREEN;
-        if (percentage >= 50) return '#F59E0B';
-        return '#EF4444';
+    const rateColor = () => {
+        if (stats.total === 0) return muted;
+        if (stats.percentage >= 75) return presentColor;
+        if (stats.percentage >= 50) return lateColor;
+        return absentColor;
     };
 
     const shimmerOpacity = shimmerAnimation.interpolate({
         inputRange: [0, 1],
-        outputRange: [0.3, 0.7],
+        outputRange: [0.35, 0.7],
     });
 
-    const SkeletonBox = ({ style }: { style?: any }) => (
-        <Animated.View
-            style={[
-                {
-                    backgroundColor: isDark ? colorPalette.grey[700] : colorPalette.grey[200],
-                    borderRadius: 8,
-                    opacity: shimmerOpacity,
-                },
-                style,
-            ]}
-        />
-    );
-
-    // Large Percentage Display for header (no SVG)
-    const LargePercentageDisplay = ({ percentage }: { percentage: number }) => {
-        const color = getPercentageColor(percentage);
-
-        return (
-            <View style={[styles.percentageCircle, { borderColor: color }]}>
-                <Text style={[styles.progressPercentage, { color: color }]}>{percentage}%</Text>
-                <Text style={styles.percentageSubtext}>Attendance</Text>
-            </View>
-        );
-    };
-
-    const StatsSkeleton = () => (
-        <View style={styles.headerStats}>
-            <View style={styles.headerStatItem}>
-                <SkeletonBox style={{ width: 28, height: 24, borderRadius: 6 }} />
-                <SkeletonBox style={{ width: 50, height: 12, marginTop: 4 }} />
-            </View>
-            <View style={styles.headerStatItem}>
-                <SkeletonBox style={{ width: 28, height: 24, borderRadius: 6 }} />
-                <SkeletonBox style={{ width: 50, height: 12, marginTop: 4 }} />
-            </View>
-            <View style={styles.headerStatItem}>
-                <SkeletonBox style={{ width: 28, height: 24, borderRadius: 6 }} />
-                <SkeletonBox style={{ width: 50, height: 12, marginTop: 4 }} />
-            </View>
-        </View>
-    );
-
-    const RecordSkeleton = () => (
-        <View style={[styles.recordCard, { backgroundColor: isDark ? colorPalette.grey[800] : colors.white }]}>
-            <SkeletonBox style={{ width: 44, height: 44, borderRadius: 22 }} />
-            <View style={{ flex: 1, marginLeft: 12 }}>
-                <SkeletonBox style={{ width: 100, height: 14 }} />
-                <SkeletonBox style={{ width: 60, height: 12, marginTop: 4 }} />
-            </View>
-            <SkeletonBox style={{ width: 60, height: 24, borderRadius: 12 }} />
-        </View>
-    );
+    const ringColor = rateColor();
 
     return (
-        <View style={[styles.container, { backgroundColor: colors.background }]}>
-            {/* Header */}
-            <View style={[styles.headerSection, { backgroundColor: colors.black, paddingTop: insets.top + layout.spacing.sm }]}>
-                <View style={styles.headerTop}>
-                    <TouchableOpacity onPress={onBack} style={styles.backButton}>
-                        <Ionicons name="arrow-back" size={24} color={colors.white} />
-                    </TouchableOpacity>
-                    <View style={styles.headerTitleContainer}>
-                        <Text style={[styles.courseCode, { color: colorPalette.frozenLake[300] }]}>{course.course_code}</Text>
-                        <Text style={[styles.courseTitle, { color: colors.white }]} numberOfLines={1}>{course.title}</Text>
-                    </View>
-                    <View style={{ width: 40 }} />
-                </View>
-
-                {/* Attendance Circle */}
-                <View style={styles.headerCenter}>
-                    {isInitialLoad && loading ? (
-                        <SkeletonBox style={{ width: 120, height: 120, borderRadius: 60 }} />
-                    ) : (
-                        <LargePercentageDisplay percentage={stats.percentage} />
-                    )}
-                    <Text style={styles.attendanceLabel}>Attendance Rate</Text>
-                </View>
-
-                {/* Quick Stats */}
-                {isInitialLoad && loading ? (
-                    <StatsSkeleton />
-                ) : (
-                    <View style={styles.headerStats}>
-                        <View style={styles.headerStatItem}>
-                            <Text style={[styles.headerStatValue, { color: PURE_GREEN }]}>{stats.present}</Text>
-                            <Text style={styles.headerStatLabel}>Present</Text>
-                        </View>
-                        <View style={[styles.headerStatDivider, { backgroundColor: 'rgba(255,255,255,0.15)' }]} />
-                        <View style={styles.headerStatItem}>
-                            <Text style={[styles.headerStatValue, { color: '#F59E0B' }]}>{stats.late}</Text>
-                            <Text style={styles.headerStatLabel}>Late</Text>
-                        </View>
-                        <View style={[styles.headerStatDivider, { backgroundColor: 'rgba(255,255,255,0.15)' }]} />
-                        <View style={styles.headerStatItem}>
-                            <Text style={[styles.headerStatValue, { color: '#EF4444' }]}>{stats.absent}</Text>
-                            <Text style={styles.headerStatLabel}>Absent</Text>
-                        </View>
-                    </View>
-                )}
-            </View>
-
-            {/* Content Section with curved top */}
-            <View style={[styles.contentSection, { backgroundColor: isDark ? colorPalette.grey[800] : colors.white }]}>
-                <ScrollView
-                    style={styles.scrollView}
-                    contentContainerStyle={styles.scrollContent}
-                    showsVerticalScrollIndicator={false}
-                    refreshControl={
-                        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[PURE_GREEN]} />
-                    }
+        <View style={[styles.container, { backgroundColor: pageFill }]}>
+            <ScrollView
+                style={[styles.scroll, { backgroundColor: pageFill }]}
+                contentContainerStyle={{
+                    paddingBottom: insets.bottom + layout.spacing.xl,
+                    flexGrow: 1,
+                }}
+                showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={onRefresh}
+                        tintColor="#fff"
+                    />
+                }
+            >
+                <View
+                    style={[
+                        styles.headerSection,
+                        {
+                            backgroundColor: colors.black,
+                            paddingTop: insets.top + layout.spacing.md,
+                        },
+                    ]}
                 >
-                    {/* Attendance History */}
-                    <View style={styles.historyHeader}>
-                        <Ionicons name="time-outline" size={20} color={colors.text.primary} />
-                        <Text style={[styles.sectionTitle, { color: colors.text.primary }]}>Attendance History</Text>
-                        <Text style={[styles.totalCount, { color: colors.text.tertiary }]}>({stats.total})</Text>
-                    </View>
-
-                    {isInitialLoad && loading ? (
-                        <>
-                            {[1, 2, 3, 4, 5].map(i => <RecordSkeleton key={i} />)}
-                        </>
-                    ) : attendance.length === 0 ? (
-                        <View style={[styles.emptyState, { backgroundColor: isDark ? colorPalette.grey[800] : colorPalette.grey[50] }]}>
-                            <View style={[styles.emptyIconCircle, { backgroundColor: isDark ? colorPalette.grey[700] : colorPalette.grey[200] }]}>
-                                <Ionicons name="calendar-outline" size={40} color={colors.text.tertiary} />
-                            </View>
-                            <Text style={[styles.emptyTitle, { color: colors.text.primary }]}>No Records Yet</Text>
-                            <Text style={[styles.emptySubtitle, { color: colors.text.secondary }]}>
-                                Your attendance records for this course will appear here.
+                    <View style={styles.headerRow}>
+                        <TouchableOpacity onPress={onBack} style={styles.headerSide} hitSlop={12}>
+                            <Ionicons name="chevron-back" size={22} color="#fff" />
+                        </TouchableOpacity>
+                        <View style={styles.headerCenter}>
+                            <Text style={[styles.headerCode, { color: accent }]} numberOfLines={1}>
+                                {course.course_code}
+                            </Text>
+                            <Text style={styles.headerTitle} numberOfLines={1}>
+                                {course.title}
                             </Text>
                         </View>
-                    ) : (
-                        <View style={styles.recordsList}>
-                            {attendance.map(record => (
+                        <View style={styles.headerSide} />
+                    </View>
+                </View>
+
+                <View
+                    style={[
+                        styles.sheet,
+                        {
+                            backgroundColor: sheetBg,
+                            minHeight: layout.window.height * 0.55,
+                            flexGrow: 1,
+                        },
+                    ]}
+                >
+            <View
+                style={[
+                    styles.filterTrack,
+                    {
+                        backgroundColor: isDark ? colorPalette.grey[900] : colorPalette.grey[100],
+                        borderColor: hairline,
+                    },
+                ]}
+                onLayout={(e) => setFilterTrackWidth(e.nativeEvent.layout.width)}
+            >
+                {filterTrackWidth > 0 ? (
+                    <Animated.View
+                        style={[
+                            styles.filterThumb,
+                            {
+                                width: filterTrackWidth / tabs.length - 4,
+                                backgroundColor: colors.black,
+                                transform: [{ translateX: Animated.add(filterX, 2) }],
+                            },
+                        ]}
+                    />
+                ) : null}
+                {tabs.map((t) => {
+                    const selected = tab === t.id;
+                    return (
+                        <Pressable
+                            key={t.id}
+                            onPress={() => setTab(t.id)}
+                            style={styles.filterItem}
+                            accessibilityRole="tab"
+                            accessibilityState={{ selected }}
+                        >
+                            <Text
+                                style={[
+                                    styles.filterLabel,
+                                    {
+                                        color: selected ? '#fff' : muted,
+                                        fontFamily: selected
+                                            ? 'Montserrat_700Bold'
+                                            : 'Montserrat_500Medium',
+                                    },
+                                ]}
+                            >
+                                {t.label}
+                            </Text>
+                        </Pressable>
+                    );
+                })}
+            </View>
+                {tab === 'overview' ? (
+                    <View style={styles.overview}>
+                        {isInitialLoad && loading ? (
+                            <Animated.View
+                                style={[
+                                    styles.ring,
+                                    {
+                                        borderColor: hairline,
+                                        backgroundColor: hairline,
+                                        opacity: shimmerOpacity,
+                                    },
+                                ]}
+                            />
+                        ) : (
+                            <View
+                                style={[
+                                    styles.ring,
+                                    {
+                                        borderColor: ringColor,
+                                        backgroundColor: isDark
+                                            ? 'rgba(255,255,255,0.04)'
+                                            : colorPalette.grey[50],
+                                    },
+                                ]}
+                            >
+                                <Text style={[styles.ringPercent, { color: ringColor }]}>
+                                    {stats.total > 0 ? `${stats.percentage}%` : '—'}
+                                </Text>
+                                <Text style={[styles.ringCaption, { color: muted }]}>Attendance</Text>
+                            </View>
+                        )}
+
+                        <Text style={[styles.rateLabel, { color: muted }]}>Attendance rate</Text>
+
+                        <View style={[styles.statsRow, { borderColor: hairline }]}>
+                            <View style={styles.statItem}>
+                                <Text style={[styles.statValue, { color: presentColor }]}>
+                                    {stats.present}
+                                </Text>
+                                <Text style={[styles.statLabel, { color: muted }]}>Present</Text>
+                            </View>
+                            <View style={[styles.statDivider, { backgroundColor: hairline }]} />
+                            <View style={styles.statItem}>
+                                <Text style={[styles.statValue, { color: lateColor }]}>
+                                    {stats.late}
+                                </Text>
+                                <Text style={[styles.statLabel, { color: muted }]}>Late</Text>
+                            </View>
+                            <View style={[styles.statDivider, { backgroundColor: hairline }]} />
+                            <View style={styles.statItem}>
+                                <Text style={[styles.statValue, { color: absentColor }]}>
+                                    {stats.absent}
+                                </Text>
+                                <Text style={[styles.statLabel, { color: muted }]}>Absent</Text>
+                            </View>
+                        </View>
+
+                        {stats.total > 0 ? (
+                            <TouchableOpacity
+                                style={[styles.historyJump, { borderColor: hairline }]}
+                                onPress={() => setTab('history')}
+                                activeOpacity={0.75}
+                            >
+                                <Text style={[styles.historyJumpText, { color: ink }]}>
+                                    View {stats.total} session{stats.total === 1 ? '' : 's'}
+                                </Text>
+                                <Ionicons name="chevron-forward" size={16} color={muted} />
+                            </TouchableOpacity>
+                        ) : null}
+                    </View>
+                ) : isInitialLoad && loading ? (
+                    [1, 2, 3].map((i) => (
+                        <Animated.View
+                            key={i}
+                            style={[
+                                styles.row,
+                                {
+                                    borderBottomColor: hairline,
+                                    borderBottomWidth: StyleSheet.hairlineWidth,
+                                    opacity: shimmerOpacity,
+                                },
+                            ]}
+                        >
+                            <View style={[styles.skeletonTime, { backgroundColor: hairline }]} />
+                            <View style={[styles.accentBar, { backgroundColor: hairline }]} />
+                            <View style={[styles.skeletonMain, { backgroundColor: hairline }]} />
+                        </Animated.View>
+                    ))
+                ) : attendance.length === 0 ? (
+                    <View style={styles.empty}>
+                        <Text style={[styles.emptyTitle, { color: ink }]}>No records yet</Text>
+                        <Text style={[styles.emptyBody, { color: muted }]}>
+                            Attendance for this course will show up here
+                        </Text>
+                    </View>
+                ) : (
+                    <>
+                        <Text style={[styles.sectionLabel, { color: muted }]}>
+                            Sessions · {stats.total}
+                        </Text>
+                        {attendance.map((record, idx) => {
+                            const visual = attendanceStatusVisual(record.status, isDark);
+                            return (
                                 <View
                                     key={record.id}
-                                    style={[styles.recordCard, { backgroundColor: isDark ? colorPalette.grey[800] : colors.white }]}
+                                    style={[
+                                        styles.row,
+                                        idx < attendance.length - 1 && {
+                                            borderBottomWidth: StyleSheet.hairlineWidth,
+                                            borderBottomColor: hairline,
+                                        },
+                                    ]}
                                 >
-                                    <View style={[styles.statusIcon, { backgroundColor: getStatusBgColor(record.status) }]}>
-                                        <Ionicons
-                                            name={getStatusIcon(record.status)}
-                                            size={22}
-                                            color={getStatusColor(record.status)}
-                                        />
-                                    </View>
-                                    <View style={styles.recordInfo}>
-                                        <Text style={[styles.recordDate, { color: colors.text.primary }]}>
-                                            {formatDate(record.timestamp)}
+                                    <View style={styles.timeCol}>
+                                        <Text style={[styles.timeText, { color: muted }]}>
+                                            {formatTime(record.timestamp)}
                                         </Text>
-                                        <View style={styles.timeRow}>
-                                            <Ionicons name="time-outline" size={12} color={colors.text.tertiary} />
-                                            <Text style={[styles.recordTime, { color: colors.text.tertiary }]}>
-                                                {formatTime(record.timestamp)}
+                                    </View>
+                                    <View
+                                        style={[styles.accentBar, { backgroundColor: visual.bar }]}
+                                    />
+                                    <View style={styles.rowMain}>
+                                        <View style={styles.rowTop}>
+                                            <Text
+                                                style={[styles.rowTitle, { color: ink }]}
+                                                numberOfLines={1}
+                                            >
+                                                {formatDate(record.timestamp)}
+                                            </Text>
+                                            <Text
+                                                style={[
+                                                    styles.statusText,
+                                                    {
+                                                        color: visual.label,
+                                                        fontFamily:
+                                                            visual.weight === 'bold'
+                                                                ? 'Montserrat_700Bold'
+                                                                : visual.weight === 'semibold'
+                                                                  ? 'Montserrat_600SemiBold'
+                                                                  : 'Montserrat_500Medium',
+                                                    },
+                                                ]}
+                                            >
+                                                {attendanceStatusLabel(record.status)}
                                             </Text>
                                         </View>
                                     </View>
-                                    <View style={[styles.statusBadge, { backgroundColor: getStatusBgColor(record.status) }]}>
-                                        <Text style={[styles.statusText, { color: getStatusColor(record.status) }]}>
-                                            {record.status.charAt(0).toUpperCase() + record.status.slice(1)}
-                                        </Text>
-                                    </View>
                                 </View>
-                            ))}
-                        </View>
-                    )}
-                </ScrollView>
-            </View>
+                            );
+                        })}
+                    </>
+                )}
+                </View>
+            </ScrollView>
         </View>
     );
 };
@@ -371,184 +494,222 @@ const styles = StyleSheet.create({
         flex: 1,
     },
     headerSection: {
-        paddingHorizontal: layout.spacing.xl,
-        paddingBottom: layout.spacing.xxl + 20,
+        paddingHorizontal: layout.spacing.lg,
+        paddingBottom: layout.spacing.xxl + 12,
     },
-    headerTop: {
+    headerRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        marginBottom: layout.spacing.lg,
+        minHeight: 48,
     },
-    backButton: {
+    headerSide: {
         width: 40,
         height: 40,
-        justifyContent: 'center',
-        alignItems: 'flex-start',
-    },
-    headerTitleContainer: {
-        flex: 1,
         alignItems: 'center',
-    },
-    courseCode: {
-        fontSize: 12,
-        fontFamily: 'Montserrat_600SemiBold',
-        marginBottom: 2,
-    },
-    courseTitle: {
-        fontSize: 16,
-        fontFamily: 'Montserrat_700Bold',
+        justifyContent: 'center',
     },
     headerCenter: {
-        alignItems: 'center',
-        marginVertical: layout.spacing.lg,
-    },
-    percentageCircle: {
-        width: 120,
-        height: 120,
-        borderRadius: 60,
-        borderWidth: 6,
-        backgroundColor: 'rgba(255,255,255,0.1)',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    progressPercentage: {
-        fontSize: 36,
-        fontFamily: 'Montserrat_700Bold',
-    },
-    percentageSubtext: {
-        fontSize: 11,
-        fontFamily: 'Montserrat_500Medium',
-        color: 'rgba(255,255,255,0.6)',
-        marginTop: -2,
-    },
-    attendanceLabel: {
-        fontSize: 13,
-        fontFamily: 'Montserrat_500Medium',
-        color: 'rgba(255,255,255,0.7)',
-        marginTop: layout.spacing.sm,
-    },
-    headerStats: {
-        flexDirection: 'row',
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginTop: layout.spacing.md,
-    },
-    headerStatItem: {
-        alignItems: 'center',
-        paddingHorizontal: layout.spacing.lg,
-    },
-    headerStatValue: {
-        fontSize: 22,
-        fontFamily: 'Montserrat_700Bold',
-    },
-    headerStatLabel: {
-        fontSize: 11,
-        fontFamily: 'Montserrat_500Medium',
-        color: 'rgba(255,255,255,0.6)',
-        marginTop: 2,
-    },
-    headerStatDivider: {
-        width: 1,
-        height: 30,
-    },
-    contentSection: {
         flex: 1,
-        marginTop: -24,
-        borderTopLeftRadius: 32,
-        borderTopRightRadius: 32,
+        alignItems: 'center',
+        paddingHorizontal: 4,
+    },
+    headerCode: {
+        fontSize: 12,
+        fontFamily: 'Montserrat_600SemiBold',
+        letterSpacing: 0.2,
+    },
+    headerTitle: {
+        marginTop: 2,
+        fontSize: 15,
+        fontFamily: 'Montserrat_700Bold',
+        color: '#fff',
+        letterSpacing: -0.2,
+    },
+    sheet: {
+        marginTop: -35,
+        borderTopLeftRadius: 50,
+        borderTopRightRadius: 50,
+        overflow: 'hidden',
+        paddingBottom: layout.spacing.lg,
+        paddingTop: layout.spacing.sm,
+    },
+    filterTrack: {
+        marginHorizontal: layout.spacing.lg,
+        marginTop: layout.spacing.md,
+        marginBottom: layout.spacing.sm,
+        height: 44,
+        borderRadius: 999,
+        borderWidth: StyleSheet.hairlineWidth,
+        flexDirection: 'row',
+        position: 'relative',
         overflow: 'hidden',
     },
-    scrollView: {
+    filterThumb: {
+        position: 'absolute',
+        top: 2,
+        bottom: 2,
+        left: 0,
+        borderRadius: 999,
+    },
+    filterItem: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 1,
+    },
+    filterLabel: {
+        fontSize: 13,
+        letterSpacing: -0.1,
+    },
+    scroll: {
         flex: 1,
     },
-    scrollContent: {
-        padding: layout.spacing.xl,
-        paddingTop: layout.spacing.xl + 8,
-        paddingBottom: 40,
-    },
-    historyHeader: {
-        flexDirection: 'row',
+    overview: {
         alignItems: 'center',
-        gap: layout.spacing.sm,
-        marginBottom: layout.spacing.lg,
+        paddingTop: 36,
+        paddingHorizontal: layout.spacing.lg,
+        paddingBottom: layout.spacing.xl,
     },
-    sectionTitle: {
-        fontSize: 18,
+    ring: {
+        width: 200,
+        height: 200,
+        borderRadius: 100,
+        borderWidth: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    ringPercent: {
+        fontSize: 52,
         fontFamily: 'Montserrat_700Bold',
+        letterSpacing: -1.5,
     },
-    totalCount: {
+    ringCaption: {
+        marginTop: 2,
         fontSize: 14,
         fontFamily: 'Montserrat_500Medium',
     },
-    recordsList: {
-        gap: layout.spacing.sm,
+    rateLabel: {
+        marginTop: layout.spacing.lg,
+        fontSize: 13,
+        fontFamily: 'Montserrat_500Medium',
     },
-    recordCard: {
+    statsRow: {
         flexDirection: 'row',
-        alignItems: 'center',
-        padding: layout.spacing.md,
-        borderRadius: 16,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 6,
-        elevation: 2,
+        alignItems: 'stretch',
+        alignSelf: 'stretch',
+        marginTop: layout.spacing.xl,
+        paddingVertical: layout.spacing.lg,
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderBottomWidth: StyleSheet.hairlineWidth,
     },
-    statusIcon: {
-        width: 44,
-        height: 44,
-        borderRadius: 22,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    recordInfo: {
+    statItem: {
         flex: 1,
-        marginLeft: 12,
-    },
-    recordDate: {
-        fontSize: 15,
-        fontFamily: 'Montserrat_600SemiBold',
-    },
-    timeRow: {
-        flexDirection: 'row',
         alignItems: 'center',
         gap: 4,
-        marginTop: 2,
     },
-    recordTime: {
+    statValue: {
+        fontSize: 24,
+        fontFamily: 'Montserrat_700Bold',
+        letterSpacing: -0.4,
+    },
+    statLabel: {
         fontSize: 12,
         fontFamily: 'Montserrat_500Medium',
     },
-    statusBadge: {
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: 12,
+    statDivider: {
+        width: StyleSheet.hairlineWidth,
+        alignSelf: 'stretch',
+        marginVertical: 4,
     },
-    statusText: {
-        fontSize: 12,
+    historyJump: {
+        marginTop: layout.spacing.xl,
+        alignSelf: 'stretch',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingVertical: 14,
+        paddingHorizontal: 16,
+        borderRadius: 12,
+        borderWidth: StyleSheet.hairlineWidth,
+    },
+    historyJumpText: {
+        fontSize: 14,
         fontFamily: 'Montserrat_600SemiBold',
     },
-    emptyState: {
-        padding: layout.spacing.xl,
-        borderRadius: 20,
-        alignItems: 'center',
+    sectionLabel: {
+        paddingHorizontal: layout.spacing.lg,
+        paddingTop: layout.spacing.md,
+        paddingBottom: layout.spacing.sm,
+        fontSize: 12,
+        fontFamily: 'Montserrat_600SemiBold',
+        letterSpacing: 0.4,
+        textTransform: 'uppercase',
     },
-    emptyIconCircle: {
-        width: 80,
-        height: 80,
-        borderRadius: 40,
+    row: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        paddingVertical: 14,
+        paddingHorizontal: layout.spacing.lg,
+        gap: 12,
+    },
+    timeCol: {
+        width: 58,
+        paddingTop: 2,
+    },
+    timeText: {
+        fontSize: 12,
+        fontFamily: 'Montserrat_500Medium',
+    },
+    accentBar: {
+        width: 3,
+        borderRadius: 2,
+        alignSelf: 'stretch',
+        minHeight: 28,
+        marginTop: 2,
+    },
+    rowMain: {
+        flex: 1,
+    },
+    rowTop: {
+        flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'center',
-        marginBottom: layout.spacing.md,
+        gap: 10,
+    },
+    rowTitle: {
+        flex: 1,
+        fontSize: 15,
+        fontFamily: 'Montserrat_600SemiBold',
+        letterSpacing: -0.2,
+    },
+    statusText: {
+        fontSize: 13,
+        letterSpacing: -0.1,
+    },
+    empty: {
+        alignItems: 'center',
+        paddingVertical: 64,
+        paddingHorizontal: layout.spacing.xl,
+        gap: 8,
     },
     emptyTitle: {
         fontSize: 16,
-        fontFamily: 'Montserrat_700Bold',
-    },
-    emptySubtitle: {
-        fontSize: 13,
-        fontFamily: 'Montserrat_500Medium',
-        marginTop: 4,
+        fontFamily: 'Montserrat_600SemiBold',
         textAlign: 'center',
+    },
+    emptyBody: {
+        fontSize: 14,
+        fontFamily: 'Montserrat_400Regular',
+        textAlign: 'center',
+    },
+    skeletonTime: {
+        width: 48,
+        height: 12,
+        borderRadius: 6,
+    },
+    skeletonMain: {
+        flex: 1,
+        height: 14,
+        borderRadius: 7,
+        marginTop: 2,
     },
 });

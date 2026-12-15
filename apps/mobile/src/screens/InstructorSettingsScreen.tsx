@@ -14,7 +14,8 @@ const APP_VERSION = 'v1.0.2';
 const APP_BUILD = 'Build 45';
 
 interface InstructorSettingsScreenProps {
-    onBack: () => void;
+    onBack?: () => void;
+    hideBack?: boolean;
     onLogout: () => void;
 }
 
@@ -22,7 +23,11 @@ const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 const HEADER_HEIGHT = 200;
 const SHEET_OVERLAP = 50;
 
-export const InstructorSettingsScreen = ({ onBack, onLogout }: InstructorSettingsScreenProps) => {
+export const InstructorSettingsScreen = ({
+    onBack,
+    hideBack,
+    onLogout,
+}: InstructorSettingsScreenProps) => {
     const { colors, isDark } = useTheme();
     const insets = useSafeAreaInsets();
     const shimmerAnimation = useRef(new Animated.Value(0)).current;
@@ -83,12 +88,13 @@ export const InstructorSettingsScreen = ({ onBack, onLogout }: InstructorSetting
         loadCachedData();
 
         const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
+            if (hideBack || !onBack) return false;
             onBack();
             return true;
         });
 
         return () => backHandler.remove();
-    }, [onBack]);
+    }, [onBack, hideBack]);
 
     const loadCachedData = async () => {
         try {
@@ -281,7 +287,7 @@ export const InstructorSettingsScreen = ({ onBack, onLogout }: InstructorSetting
                             <ProfileSkeleton />
 
                             {/* Skeleton Settings */}
-                            <View style={[styles.formContainer, { paddingBottom: insets.bottom + layout.spacing.xl }]}>
+                            <View style={[styles.formContainer, { paddingBottom: insets.bottom + (hideBack ? 120 : layout.spacing.xl) }]}>
                                 <SectionSkeleton title="PREFERENCES" itemCount={1} />
                                 <SectionSkeleton title="SECURITY" itemCount={2} />
                                 <SectionSkeleton title="SUPPORT" itemCount={2} />
@@ -311,7 +317,7 @@ export const InstructorSettingsScreen = ({ onBack, onLogout }: InstructorSetting
                             </View>
 
                             {/* Settings Groups */}
-                            <View style={[styles.formContainer, { paddingBottom: insets.bottom + layout.spacing.xl }]}>
+                            <View style={[styles.formContainer, { paddingBottom: insets.bottom + (hideBack ? 120 : layout.spacing.xl) }]}>
 
                                 {/* Section: Preferences */}
                                 <Text style={[styles.sectionTitle, { color: colors.text.secondary }]}>PREFERENCES</Text>
@@ -387,9 +393,13 @@ export const InstructorSettingsScreen = ({ onBack, onLogout }: InstructorSetting
             {/* 3. Fixed Header Overlay */}
             <View style={[styles.fixedHeader, { paddingTop: insets.top + layout.spacing.md }]}>
                 <View style={styles.headerContent}>
-                    <TouchableOpacity onPress={onBack} style={styles.backButton}>
-                        <Ionicons name="arrow-back" size={24} color={colors.white} />
-                    </TouchableOpacity>
+                    {hideBack ? (
+                        <View style={{ width: 40 }} />
+                    ) : (
+                        <TouchableOpacity onPress={onBack} style={styles.backButton}>
+                            <Ionicons name="arrow-back" size={24} color={colors.white} />
+                        </TouchableOpacity>
+                    )}
                     <Text style={[styles.headerTitle, { color: colors.white }]}>Settings</Text>
                     <View style={{ width: 40 }} />
                 </View>

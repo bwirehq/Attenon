@@ -8,7 +8,6 @@ import numpy as np
 from PIL import Image
 
 from app.core.config import get_settings
-from app.core.supabase import get_supabase_client
 from app.core.security import verify_token
 
 # Get logger
@@ -327,8 +326,18 @@ async def verify_face(
         )
     
     token = authorization.split(" ")[1]
-    verify_token(token)
-    logger.info(f"Verification request received" + (f" for class {class_id}" if class_id else ""))
+    payload = verify_token(token)
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid session. Please log in again.",
+        )
+    logger.info(
+        "Verification request received for user %s%s",
+        user_id,
+        f" class {class_id}" if class_id else "",
+    )
     
     # Validate file type
     logger.info(f"File content type: {file.content_type}, filename: {file.filename}")
@@ -364,51 +373,74 @@ async def verify_face(
             message="No face detected in the image. Please ensure your face is clearly visible and try again."
         )
     
-    logger.info(f"Encoding extracted, querying Supabase (threshold: {settings.FACE_MATCH_THRESHOLD})...")
+    logger.info(
+        "Encoding extracted, 1:1 verify against profile %s (threshold: %s)...",
+        user_id,
+        settings.FACE_MATCH_THRESHOLD,
+    )
     
-    # Query Supabase for matching face
+    # Student Mark Attendance is 1:1 against the logged-in profile.
+    # Do NOT call match_face here — that RPC is instructor-only (1:N identify).
     try:
-        supabase = get_supabase_client()
-        
-        # Call the match_face RPC function
-        result = supabase.rpc(
-            'match_face',
-            {
-                'query_embedding': encoding,
-                'match_threshold': settings.FACE_MATCH_THRESHOLD,
-                'match_count': 1
-            }
-        ).execute()
-        
-        if result.data and len(result.data) > 0:
-            match = result.data[0]
-            confidence = match.get('similarity', 0) * 100
-            
-            logger.info(f"MATCH FOUND: {match.get('full_name')} ({confidence:.2f}% confidence)")
-            
-            return FaceMatchResponse(
-                success=True,
-                match=True,
-                user_id=match.get('user_id'),
-                email=match.get('email'),
-                full_name=match.get('full_name'),
-                reg_number=match.get('reg_number'),
-                confidence=round(confidence, 2),
-                message=f"Face matched with {confidence:.1f}% confidence"
-            )
-        else:
-            logger.info("No matching face found in database")
+        from app.core.supabase import get_supabase_admin_client
+
+        supabase = get_supabase_admin_client()
+
+        profile = (
+            supabase.table("profiles")
+            .select("id, email, full_name, reg_number, is_face_registered, face_encoding")
+            .eq("id", user_id)
+            .single()
+            .execute()
+        )
+        if not profile.data:
             return FaceMatchResponse(
                 success=True,
                 match=False,
-                message="No matching face found in the database"
+                message="Profile not found. Please contact support.",
             )
+        if not profile.data.get("is_face_registered") or not profile.data.get("face_encoding"):
+            return FaceMatchResponse(
+                success=True,
+                match=False,
+                message="You haven't registered a face yet. Register your face in Settings first.",
+            )
+
+        rpc_params = {
+            "user_id": str(user_id),
+            "query_embedding": encoding,
+            "match_threshold": float(settings.FACE_MATCH_THRESHOLD),
+        }
+        result = supabase.rpc("verify_face_match", rpc_params).execute()
+        is_match = bool(result.data)
+
+        if is_match:
+            logger.info("1:1 face verify SUCCESS for user %s", user_id)
+            return FaceMatchResponse(
+                success=True,
+                match=True,
+                user_id=user_id,
+                email=profile.data.get("email"),
+                full_name=profile.data.get("full_name"),
+                reg_number=profile.data.get("reg_number"),
+                confidence=round(float(settings.FACE_MATCH_THRESHOLD) * 100, 2),
+                message="Face verified against your registered profile",
+            )
+
+        logger.info("1:1 face verify FAILED for user %s (below threshold)", user_id)
+        return FaceMatchResponse(
+            success=True,
+            match=False,
+            message="Face not recognized. This photo doesn't match your registered profile — retake and try again.",
+        )
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.exception("Database match query failed")
+        logger.exception("Database face verify query failed")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Error matching face against database"
-        )
+            detail="Face matching service is unavailable right now. Please try again in a moment.",
+        ) from e
 
 
 class FaceValidationResponse(BaseModel):

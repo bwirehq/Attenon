@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity, TextInput } from 'react-native';
+import { View, Text, StyleSheet, KeyboardAvoidingView, Platform, TouchableOpacity } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme/useTheme';
 import { colorPalette } from '../theme/colors';
 import { layout } from '../theme/layout';
+import { BottomActionsLayout } from '../components/BottomActionsLayout';
+import { Input } from '../components/Input';
 import { resetPassword } from '../services/auth';
 
 interface ForgotPasswordScreenProps {
@@ -39,7 +41,6 @@ export const ForgotPasswordScreen = ({ onBack, onCodeSent }: ForgotPasswordScree
         setLoading(false);
 
         if (result.success) {
-            // Navigate directly to code verification screen
             onCodeSent?.(email.trim());
         } else {
             setError(result.error || 'Failed to send reset code. Please try again.');
@@ -48,21 +49,16 @@ export const ForgotPasswordScreen = ({ onBack, onCodeSent }: ForgotPasswordScree
 
     return (
         <View style={styles.container}>
-            {/* Header Section */}
-            <View style={[styles.headerSection, { 
+            <View style={[styles.headerSection, {
                 backgroundColor: colors.black,
-                paddingTop: insets.top + layout.spacing.md 
+                paddingTop: insets.top + layout.spacing.md,
             }]}>
-                <TouchableOpacity 
+                <TouchableOpacity
                     onPress={onBack}
                     style={styles.backButton}
                     activeOpacity={0.7}
                 >
-                    <Ionicons 
-                        name="arrow-back" 
-                        size={24} 
-                        color={colors.white}
-                    />
+                    <Ionicons name="arrow-back" size={24} color={colors.white} />
                 </TouchableOpacity>
                 <View style={styles.headerTextContainer}>
                     <Text style={[styles.helloText, { color: colors.white }]}>Forgot</Text>
@@ -70,75 +66,60 @@ export const ForgotPasswordScreen = ({ onBack, onCodeSent }: ForgotPasswordScree
                 </View>
             </View>
 
-            {/* Form Section */}
             <KeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : undefined}
                 style={[styles.formSection, { backgroundColor: colors.white }]}
             >
-                <ScrollView 
-                    contentContainerStyle={[
-                        styles.formContent,
-                        { paddingBottom: Math.max(insets.bottom, layout.spacing.xl) }
-                    ]}
-                    showsVerticalScrollIndicator={false}
-                    keyboardShouldPersistTaps="handled"
-                >
-                    {/* Error Message */}
-                    {error && (
-                        <View style={[styles.errorContainer, { backgroundColor: '#fee' }]}>
-                            <Ionicons 
-                                name="alert-circle" 
-                                size={20} 
-                                color="#c33" 
-                            />
-                            <Text style={[styles.errorText, { color: '#c33' }]}>
-                                {error}
-                            </Text>
-                        </View>
-                    )}
-
-                    <Text style={[styles.descriptionText, { color: colorPalette.grey[600] }]}>
-                        Enter your email address and we'll send you a code to reset your password
-                    </Text>
-
-                    {/* Email Input */}
-                    <View style={styles.inputGroup}>
-                        <Text style={[styles.inputLabel, { color: colorPalette.grey[700] }]}>Email Address</Text>
-                        <TextInput
-                            style={[styles.textInput, { 
-                                color: colorPalette.grey[900],
-                                borderBottomColor: colorPalette.grey[300],
+                <BottomActionsLayout
+                    style={styles.formContent}
+                    contentAlign="flex-start"
+                    actionsStyle={{ paddingHorizontal: 0 }}
+                    actions={
+                        <TouchableOpacity
+                            style={[styles.sendButton, {
+                                backgroundColor: colors.black,
+                                opacity: (!email.trim() || loading) ? 0.5 : 1,
                             }]}
-                            value={email}
-                            onChangeText={(text) => {
-                                setEmail(text);
-                                setError(null);
-                            }}
-                            placeholder="Enter your email"
-                            placeholderTextColor={colorPalette.grey[400]}
-                            keyboardType="email-address"
-                            autoCapitalize="none"
-                            autoComplete="email"
-                        />
+                            onPress={handleSendCode}
+                            disabled={!email.trim() || loading}
+                            activeOpacity={0.8}
+                        >
+                            <Text style={[styles.sendButtonText, { color: colors.white }]}>
+                                {loading ? 'Sending...' : 'SEND CODE'}
+                            </Text>
+                        </TouchableOpacity>
+                    }
+                >
+                    {error ? (
+                        <View style={[styles.errorContainer, { backgroundColor: '#fee' }]}>
+                            <Ionicons name="alert-circle" size={20} color="#c33" />
+                            <Text style={[styles.errorText, { color: '#c33' }]}>{error}</Text>
+                        </View>
+                    ) : null}
+
+                    <View style={styles.copyBlock}>
+                        <Text style={[styles.sectionTitle, { color: colors.black }]}>
+                            Reset your password
+                        </Text>
+                        <Text style={[styles.sectionBody, { color: colorPalette.grey[600] }]}>
+                            Enter your email and we’ll send a 6-digit code to continue.
+                        </Text>
                     </View>
 
-                    {/* Send Code Button */}
-                    <TouchableOpacity
-                        style={[styles.sendButton, { 
-                            backgroundColor: colors.black,
-                            opacity: (!email.trim() || loading) ? 0.5 : 1,
-                        }]}
-                        onPress={handleSendCode}
-                        disabled={!email.trim() || loading}
-                        activeOpacity={0.8}
-                    >
-                        {loading ? (
-                            <Text style={[styles.sendButtonText, { color: colors.white }]}>Sending...</Text>
-                        ) : (
-                            <Text style={[styles.sendButtonText, { color: colors.white }]}>SEND CODE</Text>
-                        )}
-                    </TouchableOpacity>
-                </ScrollView>
+                    <Input
+                        label="Email"
+                        value={email}
+                        onChangeText={(text) => {
+                            setEmail(text);
+                            setError(null);
+                        }}
+                        placeholder="Enter your email"
+                        keyboardType="email-address"
+                        autoCapitalize="none"
+                        autoComplete="email"
+                        icon="mail-outline"
+                    />
+                </BottomActionsLayout>
             </KeyboardAvoidingView>
         </View>
     );
@@ -149,7 +130,7 @@ const styles = StyleSheet.create({
         flex: 1,
     },
     headerSection: {
-        paddingHorizontal: layout.spacing.xl,
+        paddingHorizontal: layout.screen.horizontal,
         paddingBottom: layout.spacing.xxl * 2,
     },
     backButton: {
@@ -179,9 +160,9 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
     },
     formContent: {
-        flexGrow: 1,
-        paddingHorizontal: layout.spacing.xl,
-        paddingTop: layout.spacing.xxl * 2,
+        flex: 1,
+        paddingHorizontal: layout.screen.horizontal,
+        paddingTop: layout.spacing.xxl,
     },
     errorContainer: {
         flexDirection: 'row',
@@ -190,37 +171,37 @@ const styles = StyleSheet.create({
         borderRadius: layout.borderRadius.md,
         marginBottom: layout.spacing.lg,
         gap: layout.spacing.sm,
+        width: '100%',
     },
     errorText: {
         flex: 1,
         fontSize: 14,
-    },
-    descriptionText: {
-        fontSize: 16,
-        textAlign: 'center',
-        marginBottom: layout.spacing.xxl,
-        lineHeight: 22,
-        paddingHorizontal: layout.spacing.md,
-    },
-    inputGroup: {
-        marginBottom: layout.spacing.xxl,
-    },
-    inputLabel: {
-        fontSize: 14,
-        marginBottom: layout.spacing.sm,
         fontFamily: 'Montserrat_400Regular',
     },
-    textInput: {
-        fontSize: 16,
-        paddingVertical: layout.spacing.sm,
-        borderBottomWidth: 1,
+    copyBlock: {
+        width: '100%',
+        alignItems: 'flex-start',
+        gap: layout.spacing.sm,
+        marginBottom: layout.spacing.xl,
+    },
+    sectionTitle: {
+        fontSize: 22,
+        lineHeight: 28,
+        fontFamily: 'Montserrat_700Bold',
+        letterSpacing: -0.3,
+    },
+    sectionBody: {
+        fontSize: 15,
+        lineHeight: 22,
+        fontFamily: 'Montserrat_400Regular',
+        maxWidth: 320,
     },
     sendButton: {
-        height: 56,
-        borderRadius: 28,
+        width: '100%',
+        height: layout.screen.actionButtonHeight,
+        borderRadius: layout.screen.actionButtonRadius,
         justifyContent: 'center',
         alignItems: 'center',
-        marginBottom: layout.spacing.xxl,
     },
     sendButtonText: {
         fontSize: 16,

@@ -13,7 +13,7 @@ export const SplashScreen = () => {
             <View style={[styles.content, { backgroundColor: colors.background }]}>
                 <View style={styles.splashContainer}>
                     <Image
-                        source={require('../../assets/splash.png')}
+                        source={require('../../assets/attenon logo.png')}
                         style={styles.splashImage}
                         tintColor={isDark ? colorPalette.grey[100] : colors.text.primary}
                         resizeMode="contain"

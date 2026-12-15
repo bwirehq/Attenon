@@ -20,5 +20,10 @@
   "engines": {
     "node": ">=20.0.0"
   },
+  "pnpm": {
+    "patchedDependencies": {
+      "react-native-vision-camera@4.7.3": "patches/react-native-vision-camera+4.7.3.patch"
+    }
+  },
   "version": "1.0.0"
 }

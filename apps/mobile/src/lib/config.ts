@@ -1,9 +1,22 @@
 // Application configuration
 import Constants from 'expo-constants';
+import * as Device from 'expo-device';
+import { Platform } from 'react-native';
+
+const configuredFaceApiUrl =
+    Constants.expoConfig?.extra?.faceApiUrl || process.env.EXPO_PUBLIC_FACE_API_URL || '';
+
+// The host machine is addressed differently from each native emulator.
+// Keep configured URLs for physical devices and production builds.
+const faceApiUrl = __DEV__ && !Device.isDevice && Platform.OS !== 'web'
+    ? Platform.OS === 'android'
+        ? 'http://10.0.2.2:8000'
+        : 'http://localhost:8000'
+    : configuredFaceApiUrl;
 
 // API URLs
 export const API_CONFIG = {
-    FACE_API_URL: Constants.expoConfig?.extra?.faceApiUrl || process.env.EXPO_PUBLIC_FACE_API_URL || '',
+    FACE_API_URL: faceApiUrl,
     SUPABASE_URL: Constants.expoConfig?.extra?.supabaseUrl || process.env.EXPO_PUBLIC_SUPABASE_URL || '',
 };
 

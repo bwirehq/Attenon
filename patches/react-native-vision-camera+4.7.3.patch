@@ -1,0 +1,274 @@
+diff --git a/node_modules/react-native-vision-camera/ios/Core/CameraSession+Configuration.swift b/node_modules/react-native-vision-camera/ios/Core/CameraSession+Configuration.swift
+--- a/node_modules/react-native-vision-camera/ios/Core/CameraSession+Configuration.swift
++++ b/node_modules/react-native-vision-camera/ios/Core/CameraSession+Configuration.swift
+@@ -25,8 +25,10 @@
+     videoDeviceInput = nil
+ 
+     #if targetEnvironment(simulator)
+-      // iOS Simulators don't have Cameras
+-      throw CameraError.device(.notAvailableOnSimulator)
++      // Allow simulator camera when a virtual camera is injected (MockMyCam / SimCam / RocketSim).
++      if AVCaptureDevice.default(for: .video) == nil {
++        throw CameraError.device(.notAvailableOnSimulator)
++      }
+     #endif
+ 
+     guard let cameraId = configuration.cameraId else {
+@@ -187,6 +189,15 @@
+ 
+     VisionLogger.log(level: .info, message: "Configuring Format (\(targetFormat))...")
+ 
++    #if targetEnvironment(simulator)
++      // MockMyCam / SimCam formats crash when reading photoDimensions — keep the default format.
++      let id = device.uniqueID.lowercased()
++      if id.contains("mockmycam") || id.contains("simcam") || id.contains("stuntcam") {
++        VisionLogger.log(level: .info, message: "Skipping format configure on virtual simulator camera.")
++        return
++      }
++    #endif
++
+     let currentFormat = CameraDeviceFormat(fromFormat: device.activeFormat)
+     if currentFormat == targetFormat {
+       VisionLogger.log(level: .info, message: "Already selected active format, no need to configure.")
+@@ -234,7 +245,15 @@
+ 
+     // Configure the PhotoOutput Settings to use the given max-resolution.
+     // We need to run this after device.activeFormat has been set, otherwise the resolution is different.
+-    let format = videoDeviceInput.device.activeFormat
++    let device = videoDeviceInput.device
++    #if targetEnvironment(simulator)
++      let id = device.uniqueID.lowercased()
++      if id.contains("mockmycam") || id.contains("simcam") || id.contains("stuntcam") {
++        // Virtual camera formats crash on photoDimensions — leave defaults.
++        return
++      }
++    #endif
++    let format = device.activeFormat
+     if #available(iOS 16.0, *) {
+       photoOutput.maxPhotoDimensions = format.photoDimensions
+     } else {
+diff --git a/node_modules/react-native-vision-camera/ios/React/CameraDevicesManager.swift b/node_modules/react-native-vision-camera/ios/React/CameraDevicesManager.swift
+--- a/node_modules/react-native-vision-camera/ios/React/CameraDevicesManager.swift
++++ b/node_modules/react-native-vision-camera/ios/React/CameraDevicesManager.swift
+@@ -52,16 +52,104 @@
+   }
+ 
+   private func getDevicesJson() -> [[String: Any]] {
+-    return discoverySession.devices.map {
+-      return $0.toDictionary()
+-    }
++    // Prefer DiscoverySession, but on simulator with MockMyCam/SimCam the synthetic
++    // camera is often only reachable via default(for:) / uniqueID while Apple's
++    // empty FigCapture device has a blank uniqueID and must be skipped.
++    var devices = discoverySession.devices.filter { !$0.uniqueID.isEmpty }
++    #if targetEnvironment(simulator)
++      let knownIds = Set(devices.map(\.uniqueID))
++      let mockIds = [
++        "com.kaarlmoroti.mockmycam.front",
++        "com.kaarlmoroti.mockmycam.back",
++      ]
++      for id in mockIds {
++        if knownIds.contains(id) { continue }
++        if let mock = AVCaptureDevice(uniqueID: id), !mock.uniqueID.isEmpty {
++          devices.append(mock)
++        }
++      }
++      if devices.isEmpty, let fallback = AVCaptureDevice.default(for: .video), !fallback.uniqueID.isEmpty {
++        devices = [fallback]
++      }
++    #endif
++    return devices.compactMap { Self.safeDeviceDictionary($0) }
+   }
+ 
+   private func getPreferredDeviceJson() -> [String: Any]? {
+     let preferredDevice = getPreferredDevice()
+-    return preferredDevice?.toDictionary()
++    return preferredDevice.flatMap { Self.safeDeviceDictionary($0) }
+   }
+ 
++  /// Virtual cameras (MockMyCam / SimCam) crash inside AVCaptureDeviceFormat.photoDimensions.
++  /// Never call the full `toDictionary()` path for those — export a stub instead.
++  private static func isVirtualSimulatorCamera(_ device: AVCaptureDevice) -> Bool {
++    let id = device.uniqueID.lowercased()
++    return id.contains("mockmycam") || id.contains("simcam") || id.contains("stuntcam")
++  }
++
++  private static func safeDeviceDictionary(_ device: AVCaptureDevice) -> [String: Any]? {
++    guard !device.uniqueID.isEmpty else { return nil }
++    #if targetEnvironment(simulator)
++      if isVirtualSimulatorCamera(device) {
++        return virtualCameraStubDictionary(device)
++      }
++    #endif
++    return device.toDictionary()
++  }
++
++  private static func virtualCameraStubDictionary(_ device: AVCaptureDevice) -> [String: Any] {
++    let position: String
++    switch device.position {
++    case .front:
++      position = "front"
++    case .back:
++      position = "back"
++    default:
++      position = device.uniqueID.lowercased().contains("front") ? "front" : "external"
++    }
++
++    let name = device.localizedName.isEmpty ? "Simulator Camera" : device.localizedName
++    // Match MockMyCam's typical 1280x720 shared-memory feed.
++    let format: [String: Any] = [
++      "videoStabilizationModes": ["off"],
++      "autoFocusSystem": "none",
++      "photoHeight": 720,
++      "photoWidth": 1280,
++      "videoHeight": 720,
++      "videoWidth": 1280,
++      "minISO": 100,
++      "maxISO": 1000,
++      "fieldOfView": 78.0,
++      "supportsVideoHdr": false,
++      "supportsPhotoHdr": false,
++      "minFps": 1.0,
++      "maxFps": 30.0,
++      "supportsDepthCapture": false,
++    ]
++
++    return [
++      "id": device.uniqueID,
++      "physicalDevices": ["wide-angle-camera"],
++      "position": position,
++      "name": name,
++      "hasFlash": false,
++      "hasTorch": false,
++      "minFocusDistance": 0,
++      "minZoom": 1.0,
++      "maxZoom": 1.0,
++      "neutralZoom": 1.0,
++      "minExposure": -3.0,
++      "maxExposure": 3.0,
++      "isMultiCam": false,
++      "supportsRawCapture": false,
++      "supportsLowLightBoost": false,
++      "supportsFocus": false,
++      "hardwareLevel": "full",
++      "sensorOrientation": "landscape-right",
++      "formats": [format],
++    ]
++  }
++
+   private func getPreferredDevice() -> AVCaptureDevice? {
+     if #available(iOS 17.0, *) {
+       if let userPreferred = AVCaptureDevice.userPreferredCamera {
+diff --git a/node_modules/react-native-vision-camera/ios/Core/Extensions/AVCaptureOutput+isMirrored.swift b/node_modules/react-native-vision-camera/ios/Core/Extensions/AVCaptureOutput+isMirrored.swift
+--- a/node_modules/react-native-vision-camera/ios/Core/Extensions/AVCaptureOutput+isMirrored.swift
++++ b/node_modules/react-native-vision-camera/ios/Core/Extensions/AVCaptureOutput+isMirrored.swift
+@@ -15,12 +15,16 @@
+   var isMirrored: Bool {
+     get {
+       guard let connection = connection(with: .video) else {
+-        fatalError("AVCaptureOutput needs to be connected before accessing .isMirrored!")
++        // Virtual cameras (MockMyCam / SimCam) may accept addOutput without creating connections.
++        return false
+       }
+       return connection.isVideoMirrored
+     }
+     set {
+-      assert(!connections.isEmpty, "isMirrored can only be set when connected to a session!")
++      // Soft-skip instead of assert — simulator virtual cameras often have empty connections.
++      guard !connections.isEmpty else {
++        return
++      }
+       for connection in connections {
+         if connection.isVideoMirroringSupported {
+           connection.automaticallyAdjustsVideoMirroring = false
+diff --git a/node_modules/react-native-vision-camera/ios/Core/Extensions/AVCaptureOutput+orientation.swift b/node_modules/react-native-vision-camera/ios/Core/Extensions/AVCaptureOutput+orientation.swift
+--- a/node_modules/react-native-vision-camera/ios/Core/Extensions/AVCaptureOutput+orientation.swift
++++ b/node_modules/react-native-vision-camera/ios/Core/Extensions/AVCaptureOutput+orientation.swift
+@@ -15,12 +15,15 @@
+   var orientation: Orientation {
+     get {
+       guard let connection = connection(with: .video) else {
+-        fatalError("AVCaptureOutput needs to be connected before accessing .connection!")
++        // Virtual cameras may have no connections after addOutput.
++        return .portrait
+       }
+       return connection.orientation
+     }
+     set {
+-      assert(!connections.isEmpty, "isMirrored can only be set when connected to a session!")
++      guard !connections.isEmpty else {
++        return
++      }
+       for connection in connections {
+         connection.orientation = newValue
+       }
+diff --git a/node_modules/react-native-vision-camera/ios/Core/Utils/FileUtils.swift b/node_modules/react-native-vision-camera/ios/Core/Utils/FileUtils.swift
+--- a/node_modules/react-native-vision-camera/ios/Core/Utils/FileUtils.swift
++++ b/node_modules/react-native-vision-camera/ios/Core/Utils/FileUtils.swift
+@@ -31,12 +31,35 @@
+   }
+ 
+   static func writePhotoToFile(photo: AVCapturePhoto, metadataProvider: MetadataProvider, file: URL) throws {
++    // MockMyCam / SimCam `SimCamFakePhoto` only implements plain `fileDataRepresentation`
++    // and `CGImageRepresentation`. VisionCamera's metadata-customizer path calls
++    // `photo.metadata`, which hits Apple's AVCapturePhoto getter and SIGSEGVs because
++    // the fake never has capture state. Prefer the plain JPEG path for those photos.
++    // See baguette v0.2.14 / MockMyCam VirtualCamera SimCamFakePhoto.
++    if Self.isVirtualSimulatorPhoto(photo) {
++      if let data = photo.fileDataRepresentation() {
++        try writeDataToFile(data: data, file: file)
++        return
++      }
++      if let cgImage = photo.cgImageRepresentation() {
++        try writeUIImageToFile(image: UIImage(cgImage: cgImage), file: file, compressionQuality: 0.9)
++        return
++      }
++      throw CameraError.capture(.imageDataAccessError)
++    }
++
+     guard let data = photo.fileDataRepresentation(with: metadataProvider) else {
+       throw CameraError.capture(.imageDataAccessError)
+     }
+     try writeDataToFile(data: data, file: file)
+   }
+ 
++  /// True for MockMyCam / SimCam synthetic `AVCapturePhoto` subclasses.
++  static func isVirtualSimulatorPhoto(_ photo: AVCapturePhoto) -> Bool {
++    let name = NSStringFromClass(type(of: photo))
++    return name.contains("SimCamFakePhoto") || name.contains("FakePhoto")
++  }
++
+   static func writeUIImageToFile(image: UIImage, file: URL, compressionQuality: CGFloat = 1.0) throws {
+     guard let data = image.jpegData(compressionQuality: compressionQuality) else {
+       throw CameraError.capture(.imageDataAccessError)
+diff --git a/node_modules/react-native-vision-camera/ios/Core/PhotoCaptureDelegate.swift b/node_modules/react-native-vision-camera/ios/Core/PhotoCaptureDelegate.swift
+--- a/node_modules/react-native-vision-camera/ios/Core/PhotoCaptureDelegate.swift
++++ b/node_modules/react-native-vision-camera/ios/Core/PhotoCaptureDelegate.swift
+@@ -55,6 +55,27 @@
+                                      metadataProvider: metadataProvider,
+                                      file: path)
+ 
++      // Never touch `photo.metadata` on MockMyCam's SimCamFakePhoto — Apple's getter SIGSEGVs.
++      if FileUtils.isVirtualSimulatorPhoto(photo) {
++        var width: Any = NSNull()
++        var height: Any = NSNull()
++        if let cgImage = photo.cgImageRepresentation() {
++          width = cgImage.width
++          height = cgImage.height
++        }
++        promise.resolve([
++          "path": path.absoluteString,
++          "width": width,
++          "height": height,
++          "orientation": "portrait",
++          "isMirrored": false,
++          "isRawPhoto": false,
++          "metadata": [:] as [String: Any],
++          "thumbnail": NSNull(),
++        ])
++        return
++      }
++
+       let exif = photo.metadata["{Exif}"] as? [String: Any]
+       let width = exif?["PixelXDimension"]
+       let height = exif?["PixelYDimension"]

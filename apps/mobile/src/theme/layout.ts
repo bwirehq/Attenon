@@ -22,4 +22,10 @@ export const layout = {
         xl: 24,
         round: 9999,
     },
+    /** Shared screen chrome — keep auth/onboarding actions near the thumb zone */
+    screen: {
+        horizontal: 32,
+        actionButtonHeight: 56,
+        actionButtonRadius: 28,
+    },
 };

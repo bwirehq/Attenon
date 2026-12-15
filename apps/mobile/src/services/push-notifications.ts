@@ -90,13 +90,40 @@ const initializeModules = async (): Promise<boolean> => {
 export interface AttendanceNotificationData {
     screen: 'self-attendance';
     sessionId: string;
-    classId: string;
+    classId?: string;
     courseName?: string;
+}
+
+export function normalizeAttendanceNotificationData(
+    data: any,
+    allowImplicitAttendance = false
+): AttendanceNotificationData | null {
+    if (!data || typeof data !== 'object') return null;
+
+    const supportedScreen = [
+        'self-attendance',
+        'SelfAttendance',
+        'FaceAttendance',
+        'face-attendance',
+    ].includes(data.screen);
+    if (!supportedScreen && !allowImplicitAttendance) return null;
+
+    const sessionId = data.sessionId ?? data.session_id;
+    if (typeof sessionId !== 'string' || !sessionId) return null;
+
+    const classId = data.classId ?? data.class_id;
+    const courseName = data.courseName ?? data.course_name;
+    return {
+        screen: 'self-attendance',
+        sessionId,
+        ...(typeof classId === 'string' ? { classId } : {}),
+        ...(typeof courseName === 'string' ? { courseName } : {}),
+    };
 }
 
 // Register for push notifications and store token in Supabase profiles table
 // Returns null if native modules not available (Expo Go or dev environment)
-export const registerForPushNotifications = async (): Promise<string | null> => {
+export const registerForPushNotifications = async (expectedUserId?: string): Promise<string | null> => {
     const available = await initializeModules();
     if (!available || !Notifications || !Device) {
         // Native modules not available - silently skip in dev
@@ -128,7 +155,7 @@ export const registerForPushNotifications = async (): Promise<string | null> => 
 
         // Store token in Supabase profiles table
         const user = await getCurrentUser();
-        if (user) {
+        if (user && (!expectedUserId || user.id === expectedUserId)) {
             const { error } = await supabase
                 .from('profiles')
                 .update({ push_token: pushToken })
@@ -176,14 +203,8 @@ export const addNotificationResponseListener = (
         try {
             const sub = Notifications.addNotificationResponseReceivedListener((response) => {
                 const data = response.notification.request.content.data as any;
-                if (data?.screen === 'self-attendance' && data?.sessionId) {
-                    onAttendanceNotification({
-                        screen: data.screen,
-                        sessionId: data.sessionId,
-                        classId: data.classId,
-                        courseName: data.courseName,
-                    });
-                }
+                const attendance = normalizeAttendanceNotificationData(data);
+                if (attendance) onAttendanceNotification(attendance);
             });
 
             if (isCancelled) {
@@ -245,14 +266,7 @@ export const getLastNotificationResponse = async (): Promise<AttendanceNotificat
         const response = await Notifications.getLastNotificationResponseAsync();
         if (response) {
             const data = response.notification.request.content.data as any;
-            if (data?.screen === 'self-attendance' && data?.sessionId) {
-                return {
-                    screen: data.screen,
-                    sessionId: data.sessionId,
-                    classId: data.classId,
-                    courseName: data.courseName,
-                };
-            }
+            return normalizeAttendanceNotificationData(data);
         }
         return null;
     } catch {

@@ -96,9 +96,21 @@ export async function savePIN(pin: string): Promise<boolean> {
         await SecureStore.setItemAsync(PIN_KEY, hashed);
         return true;
     } catch (error) {
-        console.error('Error saving PIN:', error);
+        logSecureStoreError('savePIN', error);
         return false;
     }
+}
+
+function isMissingKeychainEntitlement(error: unknown): boolean {
+    const message = String((error as any)?.message ?? error ?? '');
+    return message.includes("required entitlement isn't present")
+        || message.includes('errSecMissingEntitlement');
+}
+
+function logSecureStoreError(action: string, error: unknown) {
+    // Missing Keychain entitlement is a native-signing issue; avoid LogBox red screens.
+    if (isMissingKeychainEntitlement(error)) return;
+    console.warn(`SecureStore ${action}:`, error);
 }
 
 export async function getPIN(): Promise<string | null> {
@@ -108,7 +120,7 @@ export async function getPIN(): Promise<string | null> {
     try {
         return await SecureStore.getItemAsync(PIN_KEY);
     } catch (error) {
-        console.error('Error getting PIN:', error);
+        logSecureStoreError('getPIN', error);
         return null;
     }
 }
@@ -145,7 +157,7 @@ export async function deletePIN(): Promise<boolean> {
         await setBiometricEnabled(false);
         return true;
     } catch (error) {
-        console.error('Error deleting PIN:', error);
+        logSecureStoreError('deletePIN', error);
         return false;
     }
 }
@@ -158,7 +170,7 @@ export async function setBiometricEnabled(enabled: boolean): Promise<boolean> {
         await SecureStore.setItemAsync(BIOMETRIC_ENABLED_KEY, enabled ? 'true' : 'false');
         return true;
     } catch (error) {
-        console.error('Error setting biometric enabled:', error);
+        logSecureStoreError('setBiometricEnabled', error);
         return false;
     }
 }
@@ -171,7 +183,7 @@ export async function isBiometricEnabled(): Promise<boolean> {
         const value = await SecureStore.getItemAsync(BIOMETRIC_ENABLED_KEY);
         return value === 'true';
     } catch (error) {
-        console.error('Error getting biometric enabled:', error);
+        logSecureStoreError('isBiometricEnabled', error);
         return false;
     }
 }
@@ -183,7 +195,7 @@ export async function setAppLocked(locked: boolean): Promise<void> {
     try {
         await SecureStore.setItemAsync(APP_LOCKED_KEY, locked ? 'true' : 'false');
     } catch (error) {
-        console.error('Error setting app locked:', error);
+        logSecureStoreError('setAppLocked', error);
     }
 }
 
@@ -195,7 +207,7 @@ export async function isAppLocked(): Promise<boolean> {
         const value = await SecureStore.getItemAsync(APP_LOCKED_KEY);
         return value === 'true';
     } catch (error) {
-        console.error('Error getting app locked:', error);
+        logSecureStoreError('isAppLocked', error);
         return false;
     }
 }
@@ -233,7 +245,7 @@ export async function getLockTimeout(): Promise<number> {
         }
         return DEFAULT_LOCK_TIMEOUT;
     } catch (error) {
-        console.error('Error getting lock timeout:', error);
+        logSecureStoreError('getLockTimeout', error);
         return DEFAULT_LOCK_TIMEOUT;
     }
 }
@@ -246,7 +258,7 @@ export async function setLockTimeout(timeoutMs: number): Promise<boolean> {
         await SecureStore.setItemAsync(LOCK_TIMEOUT_KEY, timeoutMs.toString());
         return true;
     } catch (error) {
-        console.error('Error setting lock timeout:', error);
+        logSecureStoreError('setLockTimeout', error);
         return false;
     }
 }

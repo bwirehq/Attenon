@@ -4,7 +4,7 @@
     "slug": "mobile",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/splash.png",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "splash": {
       "image": "./assets/splash.png",
@@ -13,18 +13,27 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.attenon.mobile"
+      "bundleIdentifier": "com.attenon.mobile",
+      "deploymentTarget": "16.0",
+      "entitlements": {
+        "keychain-access-groups": [
+          "$(AppIdentifierPrefix)com.attenon.mobile"
+        ]
+      },
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Allow Attenon to use Face ID to unlock the app."
+      }
     },
     "android": {
       "package": "com.attenon.mobile",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/splash.png",
+        "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#ffffff"
       },
       "edgeToEdgeEnabled": true
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/icon.png"
     },
     "plugins": [
       [
@@ -35,7 +44,13 @@
         }
       ],
       "expo-font",
-      "expo-secure-store"
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": true,
+          "faceIDPermission": "Allow Attenon to use Face ID to unlock the app."
+        }
+      ]
     ],
     "extra": {
       "eas": {

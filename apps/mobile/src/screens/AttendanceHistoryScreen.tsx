@@ -1,21 +1,35 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Animated } from 'react-native';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import {
+    View,
+    Text,
+    StyleSheet,
+    ScrollView,
+    TouchableOpacity,
+    Pressable,
+    RefreshControl,
+    Animated,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { AppSymbol } from '../components/AppSymbol';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '../theme/useTheme';
 import { colorPalette } from '../theme/colors';
 import { layout } from '../theme/layout';
+import { attendanceStatusLabel, attendanceStatusVisual, brandAccent } from '../theme/status';
 import { getCurrentUser } from '../services/session';
-import { getStudentAttendance, getStudentStats } from '../services/data';
+import { getStudentAttendance } from '../services/data';
 import type { AttendanceLog } from '../lib/supabase';
 
 const CACHE_KEY_ATTENDANCE = '@student_attendance_history';
 
+type StatusFilter = 'all' | 'present' | 'late' | 'absent';
+
 interface AttendanceHistoryScreenProps {
     onBack?: () => void;
+    hideBack?: boolean;
 }
-                                                                                                                                                                                                          
+
 interface AttendanceWithClass extends AttendanceLog {
     classes: {
         course_code: string;
@@ -23,34 +37,41 @@ interface AttendanceWithClass extends AttendanceLog {
     } | null;
 }
 
-export const AttendanceHistoryScreen = ({ onBack }: AttendanceHistoryScreenProps) => {
+/**
+ * Agenda-style attendance history — matches Schedule language:
+ * compact summary strip, native-feeling filters, list rows (no fat cards).
+ */
+export const AttendanceHistoryScreen = ({ onBack, hideBack }: AttendanceHistoryScreenProps) => {
     const { colors, isDark } = useTheme();
     const insets = useSafeAreaInsets();
     const shimmerAnimation = useRef(new Animated.Value(0)).current;
+    const filterX = useRef(new Animated.Value(0)).current;
+    const [filterTrackWidth, setFilterTrackWidth] = useState(0);
     const [attendanceLogs, setAttendanceLogs] = useState<AttendanceWithClass[]>([]);
-    const [stats, setStats] = useState({
-        total: 0,
-        present: 0,
-        late: 0,
-        absent: 0,
-        percentage: 0,
-    });
     const [loading, setLoading] = useState(true);
     const [isInitialLoad, setIsInitialLoad] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
-    const [studentId, setStudentId] = useState<string | null>(null);
+    const [filter, setFilter] = useState<StatusFilter>('all');
+
+    const filters: { id: StatusFilter; label: string }[] = [
+        { id: 'all', label: 'All' },
+        { id: 'present', label: 'Present' },
+        { id: 'late', label: 'Late' },
+        { id: 'absent', label: 'Absent' },
+    ];
+    const filterIndex = Math.max(0, filters.findIndex((f) => f.id === filter));
 
     useEffect(() => {
         const animation = Animated.loop(
             Animated.sequence([
                 Animated.timing(shimmerAnimation, {
                     toValue: 1,
-                    duration: 1500,
+                    duration: 1400,
                     useNativeDriver: true,
                 }),
                 Animated.timing(shimmerAnimation, {
                     toValue: 0,
-                    duration: 1500,
+                    duration: 1400,
                     useNativeDriver: true,
                 }),
             ])
@@ -62,6 +83,18 @@ export const AttendanceHistoryScreen = ({ onBack }: AttendanceHistoryScreenProps
     useEffect(() => {
         loadCachedData();
     }, []);
+
+    useEffect(() => {
+        if (filterTrackWidth <= 0) return;
+        const slot = filterTrackWidth / filters.length;
+        Animated.spring(filterX, {
+            toValue: filterIndex * slot,
+            useNativeDriver: true,
+            damping: 20,
+            stiffness: 260,
+            mass: 0.75,
+        }).start();
+    }, [filterIndex, filterTrackWidth, filterX, filters.length]);
 
     const loadCachedData = async () => {
         try {
@@ -80,11 +113,8 @@ export const AttendanceHistoryScreen = ({ onBack }: AttendanceHistoryScreenProps
 
     const loadAttendanceData = async (isRefresh = false) => {
         try {
-            if (isRefresh) {
-                setRefreshing(true);
-            } else if (isInitialLoad) {
-                setLoading(true);
-            }
+            if (isRefresh) setRefreshing(true);
+            else if (isInitialLoad) setLoading(true);
 
             const user = await getCurrentUser();
             if (!user) {
@@ -106,257 +136,318 @@ export const AttendanceHistoryScreen = ({ onBack }: AttendanceHistoryScreenProps
         }
     };
 
-    const onRefresh = () => {
-        loadAttendanceData(true);
-    };
+    const stats = useMemo(() => {
+        const present = attendanceLogs.filter((l) => l.status === 'present').length;
+        const late = attendanceLogs.filter((l) => l.status === 'late').length;
+        const absent = attendanceLogs.filter((l) => l.status === 'absent').length;
+        const total = attendanceLogs.length;
+        const attended = present + late;
+        const percentage = total > 0 ? Math.round((attended / total) * 100) : 0;
+        return { total, present, late, absent, percentage };
+    }, [attendanceLogs]);
 
-    const formatDate = (dateString: string): string => {
-        const date = new Date(dateString);
-        const options: Intl.DateTimeFormatOptions = {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-        };
-        return date.toLocaleDateString('en-US', options);
-    };
+    const filteredLogs = useMemo(() => {
+        if (filter === 'all') return attendanceLogs;
+        return attendanceLogs.filter((l) => l.status === filter);
+    }, [attendanceLogs, filter]);
 
-    const formatTime = (dateString: string): string => {
-        const date = new Date(dateString);
-        const options: Intl.DateTimeFormatOptions = {
-            hour: '2-digit',
-            minute: '2-digit',
-            hour12: true,
-        };
-        return date.toLocaleTimeString('en-US', options);
-    };
+    const groupedByDate = useMemo(() => {
+        const groups: { label: string; key: string; items: AttendanceWithClass[] }[] = [];
+        const map = new Map<string, AttendanceWithClass[]>();
 
-    const getStatusColor = (status: string): string => {
-        switch (status) {
-            case 'present':
-                return isDark ? colorPalette.yellowGreen[300] : colorPalette.yellowGreen[600];
-            case 'late':
-                return '#F59E0B';
-            case 'absent':
-                return '#EF4444';
-            default:
-                return colors.text.secondary;
-        }
-    };
+        filteredLogs.forEach((log) => {
+            const d = new Date(log.timestamp);
+            const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+            if (!map.has(key)) map.set(key, []);
+            map.get(key)!.push(log);
+        });
 
-    const getStatusIcon = (status: string): string => {
-        switch (status) {
-            case 'present':
-                return 'checkmark-circle';
-            case 'late':
-                return 'time';
-            case 'absent':
-                return 'close-circle';
-            default:
-                return 'help-circle';
-        }
-    };
+        map.forEach((items, key) => {
+            const d = new Date(items[0].timestamp);
+            const today = new Date();
+            const isToday =
+                d.getFullYear() === today.getFullYear() &&
+                d.getMonth() === today.getMonth() &&
+                d.getDate() === today.getDate();
+            const yesterday = new Date();
+            yesterday.setDate(today.getDate() - 1);
+            const isYesterday =
+                d.getFullYear() === yesterday.getFullYear() &&
+                d.getMonth() === yesterday.getMonth() &&
+                d.getDate() === yesterday.getDate();
 
-    const getStatusBackgroundColor = (status: string): string => {
-        switch (status) {
-            case 'present':
-                return isDark ? colorPalette.yellowGreen[900] : colorPalette.yellowGreen[100];
-            case 'late':
-                return isDark ? '#92400E' : '#FEF3C7';
-            case 'absent':
-                return isDark ? '#7F1D1D' : '#FEE2E2';
-            default:
-                return isDark ? colorPalette.grey[800] : colorPalette.grey[200];
-        }
-    };
+            const label = isToday
+                ? 'Today'
+                : isYesterday
+                    ? 'Yesterday'
+                    : d.toLocaleDateString('en-US', {
+                        weekday: 'short',
+                        month: 'short',
+                        day: 'numeric',
+                    });
+
+            groups.push({ label, key, items });
+        });
+
+        return groups;
+    }, [filteredLogs]);
 
     const shimmerOpacity = shimmerAnimation.interpolate({
         inputRange: [0, 1],
-        outputRange: [0.3, 0.7],
+        outputRange: [0.35, 0.7],
     });
 
-    const SkeletonBox = ({ style }: { style?: any }) => (
-        <Animated.View
-            style={[
-                {
-                    backgroundColor: isDark ? colorPalette.grey[700] : colorPalette.grey[200],
-                    borderRadius: 8,
-                    opacity: shimmerOpacity,
-                },
-                style,
-            ]}
-        />
-    );
+    const sheetBg = isDark ? colorPalette.grey[900] : colors.white;
+    const pageFill = sheetBg;
+    const ink = isDark ? '#FFFFFF' : '#111111';
+    const muted = isDark ? colorPalette.grey[400] : colorPalette.grey[500];
+    const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
+    const stripBg = isDark ? colorPalette.grey[900] : colorPalette.grey[50];
 
-    const AttendanceItemSkeleton = () => (
-        <View style={[styles.historyItem, {
-            backgroundColor: isDark ? colorPalette.grey[900] : colors.white,
-        }]}>
-            <SkeletonBox style={styles.statusIndicator} />
-            <View style={styles.historyContent}>
-                <View style={styles.historyHeader}>
-                    <SkeletonBox style={{ width: 100, height: 16, flex: 0 }} />
-                    <SkeletonBox style={{ width: 60, height: 20, borderRadius: 4 }} />
-                </View>
-                <SkeletonBox style={{ width: '70%', height: 14, marginBottom: 8 }} />
-                <View style={styles.historyFooter}>
-                    <SkeletonBox style={{ width: 80, height: 12 }} />
-                    <SkeletonBox style={{ width: 60, height: 12 }} />
-                </View>
+    const formatTime = (dateString: string) =>
+        new Date(dateString).toLocaleTimeString('en-US', {
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: true,
+        });
+
+    const SkeletonRow = () => (
+        <View style={styles.row}>
+            <Animated.View
+                style={[styles.skel, { width: 52, height: 12, opacity: shimmerOpacity, backgroundColor: hairline }]}
+            />
+            <View style={{ flex: 1, gap: 8 }}>
+                <Animated.View
+                    style={[styles.skel, { width: '65%', height: 16, opacity: shimmerOpacity, backgroundColor: hairline }]}
+                />
+                <Animated.View
+                    style={[styles.skel, { width: '40%', height: 12, opacity: shimmerOpacity, backgroundColor: hairline }]}
+                />
             </View>
         </View>
     );
 
-    const AttendanceSkeleton = () => (
-        <View style={styles.historyList}>
-            {[1, 2, 3, 4, 5].map((i) => (
-                <AttendanceItemSkeleton key={i} />
-            ))}
-        </View>
-    );
+    const chipWidth = filterTrackWidth > 0 ? filterTrackWidth / filters.length - 4 : 0;
 
     return (
-        <View style={[styles.container, { backgroundColor: colors.background, flex: 1 }]}>
-            {/* Header Section */}
-            <View
-                style={[
-                    styles.headerSection,
-                    {
-                        backgroundColor: colors.black,
-                        paddingTop: insets.top + layout.spacing.md,
-                    },
-                ]}
+        <View style={[styles.container, { backgroundColor: pageFill }]}>
+            <ScrollView
+                style={[styles.scroll, { backgroundColor: pageFill }]}
+                contentContainerStyle={{
+                    flexGrow: 1,
+                    paddingBottom: insets.bottom + (hideBack ? 120 : layout.spacing.xl),
+                }}
+                showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => loadAttendanceData(true)}
+                        tintColor="#fff"
+                    />
+                }
             >
-                <View style={styles.headerContent}>
-                    <TouchableOpacity
-                        style={styles.backButton}
-                        onPress={onBack}
-                        activeOpacity={0.7}
-                    >
-                        <Ionicons name="arrow-back" size={24} color={colors.white} />
-                    </TouchableOpacity>
-                    <Text style={[styles.headerTitle, { color: colors.white }]}>Attendance History</Text>
-                    <View style={styles.headerRight} />
-                </View>
-            </View>
-
-            {/* Content Section */}
-            <View style={[styles.contentSection, { 
-                backgroundColor: isDark ? colorPalette.grey[900] : colors.white 
-            }]}>
-                <ScrollView
-                    style={styles.scrollView}
-                    contentContainerStyle={[
-                        styles.scrollContent,
-                        { paddingBottom: Math.max(insets.bottom, layout.spacing.xl) },
+                <View
+                    style={[
+                        styles.headerSection,
+                        {
+                            backgroundColor: colors.black,
+                            paddingTop: insets.top + layout.spacing.md,
+                        },
                     ]}
-                    showsVerticalScrollIndicator={false}
-                    bounces={true}
-                    refreshControl={
-                        <RefreshControl
-                            refreshing={refreshing}
-                            onRefresh={onRefresh}
-                            tintColor={colors.primary}
-                            colors={[colors.primary]}
-                        />
-                    }
                 >
-                    {/* Attendance History */}
-                    <View style={styles.historySection}>
-                        <View style={styles.sectionTitleContainer}>
-                            <Ionicons
-                                name="time-outline"
-                                size={20}
-                                color={colors.text.primary}
-                            />
-                            <Text style={[styles.sectionTitle, { color: colors.text.primary }]}>
-                                Recent Attendance
+                    <View style={styles.headerRow}>
+                        {hideBack ? (
+                            <View style={styles.headerSide} />
+                        ) : (
+                            <TouchableOpacity onPress={onBack} style={styles.headerSide} hitSlop={12}>
+                                <AppSymbol
+                                    name="chevron.left"
+                                    size={20}
+                                    tintColor="#fff"
+                                    weight="semibold"
+                                    fallback={<Ionicons name="chevron-back" size={20} color="#fff" />}
+                                />
+                            </TouchableOpacity>
+                        )}
+                        <View style={styles.headerCenter}>
+                            <Text style={styles.headerTitle}>Attendance</Text>
+                            <Text style={styles.headerSubtitle}>
+                                {stats.total > 0
+                                    ? `${stats.percentage}% rate · ${stats.total} records`
+                                    : 'Your records'}
                             </Text>
                         </View>
-                        {isInitialLoad && loading ? (
-                            <AttendanceSkeleton />
-                        ) : attendanceLogs.length === 0 ? (
-                            <View style={[styles.emptyState, {
-                                backgroundColor: isDark ? colorPalette.grey[900] : colors.white,
-                            }]}>
-                                <View style={styles.emptyStateContent}>
-                                    <Ionicons
-                                        name="calendar-outline"
-                                        size={120}
-                                        color={colors.text.secondary}
-                                    />
-                                    <Text style={[styles.emptyStateText, { color: colors.text.secondary }]}>
-                                        No attendance records found
-                                    </Text>
-                                </View>
-                            </View>
-                        ) : (
-                            <View style={styles.historyList}>
-                                {attendanceLogs.map((log) => (
-                                    <View
-                                        key={log.id}
-                                        style={[styles.historyItem, {
-                                            backgroundColor: isDark ? colorPalette.grey[900] : colors.white,
-                                        }]}
-                                    >
-                                        <View style={[styles.statusIndicator, {
-                                            backgroundColor: getStatusBackgroundColor(log.status),
-                                        }]}>
-                                            <Ionicons
-                                                name={getStatusIcon(log.status) as any}
-                                                size={20}
-                                                color={getStatusColor(log.status)}
-                                            />
-                                        </View>
-                                        <View style={styles.historyContent}>
-                                            <View style={styles.historyHeader}>
-                                                <Text style={[styles.courseCode, { color: colors.text.primary }]}>
-                                                    {log.classes?.course_code || 'Unknown Course'}
-                                                </Text>
-                                                <View style={[styles.statusBadge, {
-                                                    backgroundColor: getStatusBackgroundColor(log.status),
-                                                }]}>
-                                                    <Text style={[styles.statusBadgeText, {
-                                                        color: getStatusColor(log.status),
-                                                    }]}>
-                                                        {log.status.charAt(0).toUpperCase() + log.status.slice(1)}
-                                                    </Text>
-                                                </View>
-                                            </View>
-                                            {log.classes?.title && (
-                                                <Text style={[styles.courseTitle, { color: colors.text.secondary }]} numberOfLines={1}>
-                                                    {log.classes.title}
-                                                </Text>
-                                            )}
-                                            <View style={styles.historyFooter}>
-                                                <View style={styles.dateTimeContainer}>
-                                                    <Ionicons
-                                                        name="calendar-outline"
-                                                        size={14}
-                                                        color={colors.text.tertiary}
-                                                    />
-                                                    <Text style={[styles.dateTime, { color: colors.text.tertiary }]}>
-                                                        {formatDate(log.timestamp)}
-                                                    </Text>
-                                                </View>
-                                                <View style={styles.dateTimeContainer}>
-                                                    <Ionicons
-                                                        name="time-outline"
-                                                        size={14}
-                                                        color={colors.text.tertiary}
-                                                    />
-                                                    <Text style={[styles.dateTime, { color: colors.text.tertiary }]}>
-                                                        {formatTime(log.timestamp)}
-                                                    </Text>
-                                                </View>
-                                            </View>
-                                        </View>
-                                    </View>
-                                ))}
-                            </View>
-                        )}
+                        <View style={styles.headerSide} />
                     </View>
-                </ScrollView>
+                </View>
+
+                <View
+                    style={[
+                        styles.sheet,
+                        {
+                            backgroundColor: sheetBg,
+                            minHeight: layout.window.height * 0.55,
+                            flexGrow: 1,
+                        },
+                    ]}
+                >
+            {stats.total > 0 ? (
+                <View style={[styles.summaryStrip, { backgroundColor: stripBg, borderBottomColor: hairline }]}>
+                    <View style={styles.summaryItem}>
+                        <Text style={[styles.summaryValue, { color: ink }]}>{stats.present}</Text>
+                        <Text style={[styles.summaryLabel, { color: muted }]}>Present</Text>
+                    </View>
+                    <View style={[styles.summaryDivider, { backgroundColor: hairline }]} />
+                    <View style={styles.summaryItem}>
+                        <Text style={[styles.summaryValue, { color: ink }]}>{stats.late}</Text>
+                        <Text style={[styles.summaryLabel, { color: muted }]}>Late</Text>
+                    </View>
+                    <View style={[styles.summaryDivider, { backgroundColor: hairline }]} />
+                    <View style={styles.summaryItem}>
+                        <Text style={[styles.summaryValue, { color: ink }]}>{stats.absent}</Text>
+                        <Text style={[styles.summaryLabel, { color: muted }]}>Absent</Text>
+                    </View>
+                    <View style={[styles.summaryDivider, { backgroundColor: hairline }]} />
+                    <View style={styles.summaryItem}>
+                        <Text style={[styles.summaryValue, { color: isDark ? brandAccent.dark : brandAccent.light }]}>
+                            {stats.percentage}%
+                        </Text>
+                        <Text style={[styles.summaryLabel, { color: muted }]}>Rate</Text>
+                    </View>
+                </View>
+            ) : null}
+
+            <View
+                style={[
+                    styles.filterTrack,
+                    { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)' },
+                ]}
+                onLayout={(e) => setFilterTrackWidth(e.nativeEvent.layout.width)}
+            >
+                {chipWidth > 0 ? (
+                    <Animated.View
+                        pointerEvents="none"
+                        style={[
+                            styles.filterChip,
+                            {
+                                width: chipWidth,
+                                backgroundColor: isDark ? 'rgba(255,255,255,0.16)' : '#111111',
+                                transform: [{ translateX: Animated.add(filterX, 2) }],
+                            },
+                        ]}
+                    />
+                ) : null}
+                {filters.map((f) => {
+                    const selected = filter === f.id;
+                    return (
+                        <Pressable
+                            key={f.id}
+                            onPress={() => setFilter(f.id)}
+                            style={styles.filterItem}
+                            accessibilityRole="tab"
+                            accessibilityState={{ selected }}
+                        >
+                            <Text
+                                style={[
+                                    styles.filterLabel,
+                                    {
+                                        color: selected ? '#fff' : muted,
+                                        fontFamily: selected
+                                            ? 'Montserrat_700Bold'
+                                            : 'Montserrat_500Medium',
+                                    },
+                                ]}
+                            >
+                                {f.label}
+                            </Text>
+                        </Pressable>
+                    );
+                })}
             </View>
+
+                {isInitialLoad && loading ? (
+                    <View style={{ paddingTop: layout.spacing.md }}>
+                        <SkeletonRow />
+                        <SkeletonRow />
+                        <SkeletonRow />
+                        <SkeletonRow />
+                    </View>
+                ) : filteredLogs.length === 0 ? (
+                    <View style={styles.empty}>
+                        <AppSymbol
+                            name="checklist"
+                            size={40}
+                            tintColor={muted}
+                            fallback={<Ionicons name="checkbox-outline" size={40} color={muted} />}
+                        />
+                        <Text style={[styles.emptyTitle, { color: ink }]}>
+                            {attendanceLogs.length === 0 ? 'No attendance yet' : 'Nothing in this filter'}
+                        </Text>
+                        <Text style={[styles.emptyBody, { color: muted }]}>
+                            {attendanceLogs.length === 0
+                                ? 'Records show up after you mark attendance'
+                                : 'Try another status filter'}
+                        </Text>
+                    </View>
+                ) : (
+                    groupedByDate.map((group) => (
+                        <View key={group.key}>
+                            <Text style={[styles.dayHeader, { color: muted }]}>{group.label}</Text>
+                            {group.items.map((log, idx) => {
+                                const visual = attendanceStatusVisual(log.status, isDark);
+                                return (
+                                <View
+                                    key={log.id}
+                                    style={[
+                                        styles.row,
+                                        idx < group.items.length - 1 && {
+                                            borderBottomWidth: StyleSheet.hairlineWidth,
+                                            borderBottomColor: hairline,
+                                        },
+                                    ]}
+                                >
+                                    <View style={styles.timeCol}>
+                                        <Text style={[styles.timeText, { color: muted }]}>
+                                            {formatTime(log.timestamp)}
+                                        </Text>
+                                    </View>
+                                    <View
+                                        style={[styles.accentBar, { backgroundColor: visual.bar }]}
+                                    />
+                                    <View style={styles.rowMain}>
+                                        <View style={styles.rowTop}>
+                                            <Text style={[styles.rowTitle, { color: ink }]} numberOfLines={1}>
+                                                {log.classes?.title || 'Class'}
+                                            </Text>
+                                            <Text
+                                                style={[
+                                                    styles.statusText,
+                                                    {
+                                                        color: visual.label,
+                                                        fontFamily:
+                                                            visual.weight === 'bold'
+                                                                ? 'Montserrat_700Bold'
+                                                                : visual.weight === 'semibold'
+                                                                    ? 'Montserrat_600SemiBold'
+                                                                    : 'Montserrat_500Medium',
+                                                    },
+                                                ]}
+                                            >
+                                                {attendanceStatusLabel(log.status)}
+                                            </Text>
+                                        </View>
+                                        <Text style={[styles.rowMeta, { color: muted }]} numberOfLines={1}>
+                                            {log.classes?.course_code || 'Course'}
+                                        </Text>
+                                    </View>
+                                </View>
+                                );
+                            })}
+                        </View>
+                    ))
+                )}
+                </View>
+            </ScrollView>
         </View>
     );
 };
@@ -364,143 +455,176 @@ export const AttendanceHistoryScreen = ({ onBack }: AttendanceHistoryScreenProps
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        width: '100%',
-        height: '100%',
-    },
-    loadingContainer: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
     },
     headerSection: {
-        paddingHorizontal: layout.spacing.xl,
-        paddingBottom: layout.spacing.xxl * 2,
-        overflow: 'hidden',
+        paddingHorizontal: layout.spacing.lg,
+        paddingBottom: layout.spacing.xxl + 12,
     },
-    headerContent: {
+    headerRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        marginTop: layout.spacing.md,
+        minHeight: 48,
     },
-    backButton: {
+    headerSide: {
         width: 40,
         height: 40,
+        alignItems: 'center',
         justifyContent: 'center',
-        alignItems: 'flex-start',
+    },
+    headerCenter: {
+        flex: 1,
+        alignItems: 'center',
     },
     headerTitle: {
-        fontSize: 32,
+        fontSize: 17,
         fontFamily: 'Montserrat_700Bold',
-        flex: 1,
-        textAlign: 'center',
+        color: '#fff',
+        letterSpacing: -0.2,
     },
-    headerRight: {
-        width: 40,
+    headerSubtitle: {
+        marginTop: 2,
+        fontSize: 12,
+        fontFamily: 'Montserrat_500Medium',
+        color: 'rgba(255,255,255,0.55)',
     },
-    contentSection: {
-        flex: 1,
+    sheet: {
         marginTop: -35,
         borderTopLeftRadius: 50,
         borderTopRightRadius: 50,
         overflow: 'hidden',
+        paddingBottom: layout.spacing.lg,
     },
-    scrollView: {
-        flex: 1,
-    },
-    scrollContent: {
-        paddingHorizontal: layout.spacing.xl,
-        paddingTop: layout.spacing.xxl * 2,
-    },
-    historySection: {
-        marginBottom: layout.spacing.xl,
-    },
-    sectionTitleContainer: {
+    summaryStrip: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: layout.spacing.sm,
-        marginBottom: layout.spacing.md,
-    },
-    sectionTitle: {
-        fontSize: 18,
-        fontFamily: 'Montserrat_600SemiBold',
-    },
-    historyList: {
-        gap: layout.spacing.md,
-    },
-    historyItem: {
-        flexDirection: 'row',
-        borderRadius: layout.borderRadius.lg,
-        padding: layout.spacing.md,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.08,
-        shadowRadius: 4,
-        elevation: 2,
-    },
-    statusIndicator: {
-        width: 48,
-        height: 48,
-        borderRadius: 24,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginRight: layout.spacing.md,
-    },
-    historyContent: {
-        flex: 1,
-    },
-    historyHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: layout.spacing.xs,
-    },
-    courseCode: {
-        fontSize: 16,
-        fontFamily: 'Montserrat_700Bold',
-        flex: 1,
-    },
-    statusBadge: {
+        paddingVertical: layout.spacing.md,
         paddingHorizontal: layout.spacing.sm,
-        paddingVertical: layout.spacing.xs / 2,
-        borderRadius: layout.borderRadius.sm,
+        borderBottomWidth: StyleSheet.hairlineWidth,
     },
-    statusBadgeText: {
+    summaryItem: {
+        flex: 1,
+        alignItems: 'center',
+        gap: 2,
+    },
+    summaryValue: {
+        fontSize: 18,
+        fontFamily: 'Montserrat_700Bold',
+        letterSpacing: -0.3,
+    },
+    summaryLabel: {
         fontSize: 11,
+        fontFamily: 'Montserrat_500Medium',
+    },
+    summaryDivider: {
+        width: StyleSheet.hairlineWidth,
+        height: 28,
+    },
+    filterTrack: {
+        flexDirection: 'row',
+        marginHorizontal: layout.spacing.lg,
+        marginTop: layout.spacing.md,
+        marginBottom: layout.spacing.md,
+        padding: 4,
+        borderRadius: 999,
+        height: 52,
+        position: 'relative',
+        alignItems: 'center',
+    },
+    filterChip: {
+        position: 'absolute',
+        top: 4,
+        bottom: 4,
+        left: 0,
+        borderRadius: 999,
+        zIndex: 0,
+    },
+    filterItem: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: '100%',
+        zIndex: 1,
+    },
+    filterLabel: {
+        fontSize: 14,
+        letterSpacing: -0.1,
+    },
+    scroll: {
+        flex: 1,
+    },
+    dayHeader: {
+        fontSize: 12,
+        fontFamily: 'Montserrat_700Bold',
+        letterSpacing: 0.4,
+        textTransform: 'uppercase',
+        paddingHorizontal: layout.spacing.lg,
+        paddingTop: layout.spacing.lg,
+        paddingBottom: layout.spacing.sm,
+    },
+    row: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        paddingVertical: layout.spacing.md,
+        paddingHorizontal: layout.spacing.lg,
+        gap: 12,
+    },
+    timeCol: {
+        width: 64,
+        paddingTop: 2,
+    },
+    timeText: {
+        fontSize: 12,
         fontFamily: 'Montserrat_600SemiBold',
+    },
+    accentBar: {
+        width: 3,
+        borderRadius: 2,
+        alignSelf: 'stretch',
+        minHeight: 36,
+        marginTop: 2,
+    },
+    rowMain: {
+        flex: 1,
+        gap: 3,
+    },
+    rowTop: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    rowTitle: {
+        flex: 1,
+        fontSize: 15,
+        fontFamily: 'Montserrat_600SemiBold',
+        letterSpacing: -0.2,
+    },
+    statusText: {
+        fontSize: 11,
+        fontFamily: 'Montserrat_700Bold',
+        letterSpacing: 0.3,
         textTransform: 'uppercase',
     },
-    courseTitle: {
-        fontSize: 14,
-        fontFamily: 'Montserrat_400Regular',
-        marginBottom: layout.spacing.sm,
-    },
-    historyFooter: {
-        flexDirection: 'row',
-        gap: layout.spacing.md,
-    },
-    dateTimeContainer: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: layout.spacing.xs / 2,
-    },
-    dateTime: {
-        fontSize: 12,
+    rowMeta: {
+        fontSize: 13,
         fontFamily: 'Montserrat_400Regular',
     },
-    emptyState: {
-        borderRadius: layout.borderRadius.lg,
-        padding: layout.spacing.xl,
-        alignItems: 'center',
-        justifyContent: 'center',
-        minHeight: 400,
+    skel: {
+        borderRadius: 6,
     },
-    emptyStateContent: {
+    empty: {
         alignItems: 'center',
-        gap: layout.spacing.lg,
+        paddingVertical: 64,
+        paddingHorizontal: layout.spacing.xl,
+        gap: layout.spacing.sm,
     },
-    emptyStateText: {
+    emptyTitle: {
         fontSize: 16,
         fontFamily: 'Montserrat_600SemiBold',
+        textAlign: 'center',
+    },
+    emptyBody: {
+        fontSize: 14,
+        fontFamily: 'Montserrat_400Regular',
+        textAlign: 'center',
     },
 });

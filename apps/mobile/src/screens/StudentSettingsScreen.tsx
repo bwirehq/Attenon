@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, ActivityIndicator, Dimensions, BackHandler, Animated } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, BackHandler, Animated } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -13,9 +13,12 @@ import { CustomAlert } from '../components/CustomAlert';
 
 interface StudentSettingsScreenProps {
     onBack?: () => void;
+    hideBack?: boolean;
     onLogout?: () => void;
     onNavigateToPINSetup?: () => void;
     onNavigateToFaceSetup?: () => void;
+    onNavigateToProfile?: () => void;
+    onNavigateToCourses?: () => void;
     isActive?: boolean;
 }
 
@@ -32,20 +35,16 @@ interface SettingItem {
     danger?: boolean;
 }
 
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
-const HEADER_HEIGHT = 200;
-const SHEET_OVERLAP = 50;
-
 const CACHE_KEY_PROFILE = '@student_settings_profile';
 const CACHE_KEY_SECURITY = '@student_settings_security';
 
-export const StudentSettingsScreen = ({ onBack, onLogout, onNavigateToPINSetup, onNavigateToFaceSetup, isActive }: StudentSettingsScreenProps) => {
+export const StudentSettingsScreen = ({ onBack, hideBack, onLogout, onNavigateToPINSetup, onNavigateToFaceSetup, onNavigateToProfile, onNavigateToCourses, isActive }: StudentSettingsScreenProps) => {
     const { colors, isDark } = useTheme();
     const insets = useSafeAreaInsets();
     const shimmerAnimation = useRef(new Animated.Value(0)).current;
 
     useEffect(() => {
-        if (!isActive) return;
+        if (!isActive || hideBack) return;
         const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
             if (onBack) {
                 onBack();
@@ -54,7 +53,7 @@ export const StudentSettingsScreen = ({ onBack, onLogout, onNavigateToPINSetup, 
             return false;
         });
         return () => backHandler.remove();
-    }, [onBack, isActive]);
+    }, [onBack, isActive, hideBack]);
 
     useEffect(() => {
         const animation = Animated.loop(
@@ -407,6 +406,24 @@ export const StudentSettingsScreen = ({ onBack, onLogout, onNavigateToPINSetup, 
 
     const accountSettings: SettingItem[] = [
         {
+            id: 'profile',
+            icon: 'person-outline',
+            title: 'Profile',
+            subtitle: profile?.full_name || profile?.email || 'View your profile',
+            type: 'navigation',
+            onPress: () => onNavigateToProfile?.(),
+            showChevron: true,
+        },
+        {
+            id: 'courses',
+            icon: 'library-outline',
+            title: 'My Courses',
+            subtitle: 'View enrolled courses',
+            type: 'navigation',
+            onPress: () => onNavigateToCourses?.(),
+            showChevron: true,
+        },
+        {
             id: 'face-registration',
             icon: 'scan-outline',
             title: 'Face Verification',
@@ -517,218 +534,181 @@ export const StudentSettingsScreen = ({ onBack, onLogout, onNavigateToPINSetup, 
         },
     ];
 
-    const renderSettingItem = (item: SettingItem) => {
-        const iconColor = item.danger ? '#EF4444' : (isDark ? colorPalette.frozenLake[300] : colorPalette.frozenLake[600]);
-        const iconBgColor = item.danger ? (isDark ? '#7F1D1D' : '#FEE2E2') : (isDark ? colorPalette.frozenLake[900] : colorPalette.frozenLake[100]);
-        const textColor = item.danger ? '#EF4444' : colors.text.primary;
+    const sheetBg = isDark ? colorPalette.grey[900] : colors.white;
+    const pageFill = sheetBg;
+    const ink = isDark ? '#FFFFFF' : '#111111';
+    const muted = isDark ? colorPalette.grey[400] : colorPalette.grey[500];
+    const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
+    const stripBg = isDark ? colorPalette.grey[900] : colorPalette.grey[50];
+    const accent = isDark ? colorPalette.frozenLake[300] : colorPalette.frozenLake[600];
 
+    const shimmerOpacity = shimmerAnimation.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0.35, 0.7],
+    });
+
+    const initials =
+        (profile?.full_name || 'Student')
+            .trim()
+            .split(/\s+/)
+            .map((n) => n[0])
+            .join('')
+            .toUpperCase()
+            .slice(0, 2) || 'ST';
+
+    const renderSettingItem = (item: SettingItem, idx: number, total: number) => {
+        const textColor = item.danger ? colors.danger : ink;
         return (
             <TouchableOpacity
                 key={item.id}
-                style={[styles.settingItem, { backgroundColor: isDark ? colorPalette.grey[800] : colors.white }]}
+                style={[
+                    styles.settingRow,
+                    idx < total - 1 && {
+                        borderBottomWidth: StyleSheet.hairlineWidth,
+                        borderBottomColor: hairline,
+                    },
+                ]}
                 onPress={item.type === 'toggle' ? undefined : item.onPress}
                 activeOpacity={item.type === 'toggle' ? 1 : 0.7}
                 disabled={item.type === 'toggle'}
             >
-                <View style={styles.settingLeft}>
-                    <View style={[styles.iconContainer, { backgroundColor: iconBgColor }]}>
-                        <Ionicons name={item.icon as any} size={20} color={iconColor} />
-                    </View>
-                    <View style={styles.settingTextContainer}>
-                        <Text style={[styles.settingTitle, { color: textColor }]}>{item.title}</Text>
-                        {item.subtitle && (
-                            <Text style={[styles.settingSubtitle, { color: colors.text.secondary }]}>
-                                {item.subtitle}
-                            </Text>
-                        )}
-                    </View>
+                <Ionicons
+                    name={item.icon as any}
+                    size={20}
+                    color={item.danger ? colors.danger : muted}
+                    style={styles.settingIcon}
+                />
+                <View style={styles.settingText}>
+                    <Text style={[styles.settingTitle, { color: textColor }]}>{item.title}</Text>
+                    {item.subtitle ? (
+                        <Text style={[styles.settingSubtitle, { color: muted }]} numberOfLines={1}>
+                            {item.subtitle}
+                        </Text>
+                    ) : null}
                 </View>
-                <View style={styles.settingRight}>
-                    {item.type === 'toggle' && (
-                        <Switch
-                            value={item.value}
-                            onValueChange={item.onToggle}
-                            trackColor={{ false: colorPalette.grey[300], true: colorPalette.frozenLake[500] }}
-                            thumbColor={colors.white}
-                        />
-                    )}
-                    {item.showChevron && (
-                        <Ionicons name="chevron-forward" size={20} color={colors.text.tertiary} />
-                    )}
-                </View>
+                {item.type === 'toggle' ? (
+                    <Switch
+                        value={item.value}
+                        onValueChange={item.onToggle}
+                        trackColor={{
+                            false: isDark ? colorPalette.grey[700] : colorPalette.grey[300],
+                            true: colorPalette.frozenLake[500],
+                        }}
+                        thumbColor={colors.white}
+                    />
+                ) : item.showChevron ? (
+                    <Ionicons name="chevron-forward" size={18} color={muted} />
+                ) : null}
             </TouchableOpacity>
         );
     };
 
     const renderSection = (title: string, items: SettingItem[]) => (
         <View style={styles.section}>
-            <Text style={[styles.sectionTitle, { color: colors.text.secondary }]}>{title}</Text>
-            <View style={[styles.sectionGroup, { overflow: 'hidden', borderRadius: 12 }]}>
-                {items.map(renderSettingItem)}
-            </View>
-        </View>
-    );
-
-    const shimmerOpacity = shimmerAnimation.interpolate({
-        inputRange: [0, 1],
-        outputRange: [0.3, 0.7],
-    });
-
-    const SkeletonLoader = ({ style }: { style?: any }) => (
-        <Animated.View
-            style={[
-                styles.skeleton,
-                {
-                    backgroundColor: isDark ? colorPalette.grey[800] : colorPalette.grey[200],
-                    opacity: shimmerOpacity
-                },
-                style
-            ]}
-        />
-    );
-
-    const ProfileSkeleton = () => (
-        <View style={styles.profileHeader}>
-            <View style={[styles.avatarContainer, { borderColor: isDark ? colorPalette.grey[900] : colors.white }]}>
-                <SkeletonLoader style={styles.avatar} />
-            </View>
-            <SkeletonLoader style={[styles.skeletonText, styles.skeletonNameText]} />
-            <SkeletonLoader style={[styles.skeletonText, styles.skeletonEmailText]} />
-            <SkeletonLoader style={[styles.skeletonText, styles.skeletonRegText]} />
-        </View>
-    );
-
-    const SettingItemSkeleton = () => (
-        <View style={[styles.settingItem, { backgroundColor: isDark ? colorPalette.grey[800] : colors.white }]}>
-            <View style={styles.settingLeft}>
-                <SkeletonLoader style={styles.iconContainer} />
-                <View style={styles.settingTextContainer}>
-                    <SkeletonLoader style={[styles.skeletonText, styles.skeletonSettingTitle]} />
-                    <SkeletonLoader style={[styles.skeletonText, styles.skeletonSettingSubtitle]} />
-                </View>
-            </View>
-        </View>
-    );
-
-    const SectionSkeleton = ({ title, itemCount = 3 }: { title: string; itemCount?: number }) => (
-        <View style={styles.section}>
-            <Text style={[styles.sectionTitle, { color: colors.text.secondary }]}>{title}</Text>
-            <View style={[styles.sectionGroup, { overflow: 'hidden', borderRadius: 12 }]}>
-                {Array.from({ length: itemCount }).map((_, index) => (
-                    <SettingItemSkeleton key={index} />
-                ))}
+            <Text style={[styles.sectionLabel, { color: muted }]}>{title}</Text>
+            <View style={[styles.sectionBody, { borderColor: hairline }]}>
+                {items.map((item, idx) => renderSettingItem(item, idx, items.length))}
             </View>
         </View>
     );
 
     return (
-        <View style={[styles.container, { backgroundColor: colors.background }]}>
-            {/* 1. Fixed Header Background */}
-            <View style={[styles.headerBackground, { height: HEADER_HEIGHT, backgroundColor: colors.black }]} />
-
-            {/* 2. Scrollable Content */}
+        <View style={[styles.container, { backgroundColor: pageFill }]}>
             <ScrollView
-                style={styles.scrollView}
-                contentContainerStyle={styles.scrollContent}
+                style={[styles.scroll, { backgroundColor: pageFill }]}
+                contentContainerStyle={{
+                    flexGrow: 1,
+                    paddingBottom: insets.bottom + (hideBack ? 120 : layout.spacing.xl),
+                }}
                 showsVerticalScrollIndicator={false}
             >
-                {/* Spacer */}
-                <View style={{ height: HEADER_HEIGHT - SHEET_OVERLAP }} />
+                <View
+                    style={[
+                        styles.headerSection,
+                        {
+                            backgroundColor: colors.black,
+                            paddingTop: insets.top + layout.spacing.md,
+                        },
+                    ]}
+                >
+                    <View style={styles.headerRow}>
+                        {hideBack ? (
+                            <View style={styles.headerSide} />
+                        ) : (
+                            <TouchableOpacity onPress={onBack} style={styles.headerSide} hitSlop={12}>
+                                <Ionicons name="chevron-back" size={22} color="#fff" />
+                            </TouchableOpacity>
+                        )}
+                        <View style={styles.headerCenter}>
+                            <Text style={styles.headerTitle}>Settings</Text>
+                            <Text style={styles.headerSubtitle}>Account & preferences</Text>
+                        </View>
+                        <View style={styles.headerSide} />
+                    </View>
+                </View>
 
-                {/* White Sheet */}
-                <View style={[styles.whiteSheet, {
-                    backgroundColor: isDark ? colorPalette.grey[900] : colors.white,
-                    minHeight: SCREEN_HEIGHT - (HEADER_HEIGHT - SHEET_OVERLAP)
-                }]}>
-
+                <View
+                    style={[
+                        styles.sheet,
+                        {
+                            backgroundColor: sheetBg,
+                            minHeight: layout.window.height * 0.55,
+                            flexGrow: 1,
+                        },
+                    ]}
+                >
+                <View style={[styles.profileStrip, { backgroundColor: stripBg, borderBottomColor: hairline }]}>
                     {isInitialLoad && !profile ? (
-                        <>
-                            {/* Skeleton Profile Section */}
-                            <ProfileSkeleton />
-
-                            {/* Skeleton Settings List */}
-                            <View style={[styles.formContainer, { paddingBottom: insets.bottom + layout.spacing.xl }]}>
-                                <SectionSkeleton title="Account Settings" itemCount={3} />
-                                <SectionSkeleton title="Security" itemCount={2} />
-                                <SectionSkeleton title="Notifications" itemCount={2} />
-                                <SectionSkeleton title="Privacy" itemCount={2} />
-                                <SectionSkeleton title="More" itemCount={2} />
-                            </View>
-                        </>
+                        <Animated.View
+                            style={[
+                                styles.avatar,
+                                {
+                                    backgroundColor: hairline,
+                                    opacity: shimmerOpacity,
+                                },
+                            ]}
+                        />
                     ) : (
-                        <>
-                            {/* Overlapping Profile Section */}
-                            <View style={styles.profileHeader}>
-                                <View style={[styles.avatarContainer, { borderColor: isDark ? colorPalette.grey[900] : colors.white }]}>
-                                    <View style={[styles.avatar, { backgroundColor: isDark ? colorPalette.frozenLake[900] : colorPalette.frozenLake[100] }]}>
-                                        {profile ? (
-                                            <View style={{ alignItems: 'center' }}>
-                                                <Text style={[styles.avatarText, { color: isDark ? colorPalette.frozenLake[300] : colorPalette.frozenLake[600] }]}>
-                                                    {(profile.full_name || 'Student').trim().split(/\s+/).map(n => n[0]).join('').toUpperCase().slice(0, 2) || 'ST'}
-                                                </Text>
-                                            </View>
-                                        ) : (
-                                            <Ionicons name="person" size={50} color={isDark ? colorPalette.frozenLake[300] : colorPalette.frozenLake[600]} />
-                                        )}
-                                    </View>
-                                    {profile?.is_face_registered && (
-                                        <View style={styles.verifiedBadge}>
-                                            <Ionicons name="checkmark" size={14} color={colors.white} />
-                                        </View>
-                                    )}
+                        <View style={[styles.avatar, { backgroundColor: isDark ? colorPalette.frozenLake[900] : colorPalette.frozenLake[100] }]}>
+                            <Text style={[styles.avatarText, { color: accent }]}>{initials}</Text>
+                            {profile?.is_face_registered ? (
+                                <View style={styles.verifiedDot}>
+                                    <Ionicons name="checkmark" size={10} color="#fff" />
                                 </View>
-
-                                <Text style={[styles.profileName, { color: colors.text.primary }]}>
-                                    {profile?.full_name || 'Student'}
-                                </Text>
-                                <Text style={[styles.profileEmail, { color: colors.text.tertiary }]}>
-                                    {profile?.email || ''}
-                                </Text>
-                                {profile?.reg_number && (
-                                    <View style={[styles.regBadge, { backgroundColor: isDark ? colorPalette.grey[800] : colorPalette.grey[100] }]}>
-                                        <Text style={[styles.regText, { color: colors.text.secondary }]}>{profile.reg_number}</Text>
-                                    </View>
-                                )}
-                            </View>
-
-                            {/* Settings List */}
-                            <View style={[styles.formContainer, { paddingBottom: insets.bottom + layout.spacing.xl }]}>
-                                {renderSection('Account Settings', accountSettings)}
-                                {renderSection('Security', securitySettings)}
-                                {renderSection('Notifications', notificationSettings)}
-                                {renderSection('Privacy', privacySettings)}
-                                {renderSection('More', aboutSettings)}
-
-                                {/* Logout */}
-                                <TouchableOpacity
-                                    style={[styles.logoutButton, { backgroundColor: '#FEE2E2' }]}
-                                    onPress={handleLogout}
-                                    activeOpacity={0.7}
-                                >
-                                    <Ionicons name="log-out-outline" size={20} color="#EF4444" />
-                                    <Text style={[styles.logoutText, { color: '#EF4444' }]}>Logout</Text>
-                                </TouchableOpacity>
-                                <Text style={[styles.versionText, { color: colors.text.tertiary }]}>
-                                    Attenon v1.0.0
-                                </Text>
-                            </View>
-                        </>
+                            ) : null}
+                        </View>
                     )}
+                    <View style={styles.profileMeta}>
+                        <Text style={[styles.profileName, { color: ink }]} numberOfLines={1}>
+                            {profile?.full_name || (loading ? 'Loading…' : 'Student')}
+                        </Text>
+                        <Text style={[styles.profileEmail, { color: muted }]} numberOfLines={1}>
+                            {profile?.email || ' '}
+                        </Text>
+                        {profile?.reg_number ? (
+                            <Text style={[styles.profileReg, { color: muted }]}>{profile.reg_number}</Text>
+                        ) : null}
+                    </View>
+                </View>
+
+                {renderSection('Account', accountSettings)}
+                {renderSection('Security', securitySettings)}
+                {renderSection('Notifications', notificationSettings)}
+                {renderSection('Privacy', privacySettings)}
+                {renderSection('More', aboutSettings)}
+
+                <TouchableOpacity
+                    style={[styles.logoutBtn, { borderColor: hairline }]}
+                    onPress={handleLogout}
+                    activeOpacity={0.75}
+                >
+                    <Ionicons name="log-out-outline" size={18} color={colors.danger} />
+                    <Text style={[styles.logoutText, { color: colors.danger }]}>Log out</Text>
+                </TouchableOpacity>
+                <Text style={[styles.versionText, { color: muted }]}>Attenon v1.0.0</Text>
                 </View>
             </ScrollView>
 
-            {/* 3. Fixed Header Overlay */}
-            <View style={[styles.fixedHeader, { paddingTop: insets.top + layout.spacing.md }]}>
-                <View style={styles.headerContent}>
-                    <TouchableOpacity onPress={onBack} style={styles.backButton}>
-                        <Ionicons name="arrow-back" size={24} color={colors.white} />
-                    </TouchableOpacity>
-                    <Text style={[styles.headerTitle, { color: colors.white }]}>Settings</Text>
-                    <View style={{ width: 40 }} />
-                </View>
-            </View>
-
-            {/* Custom Alert */}
             <CustomAlert
                 visible={alertConfig.visible}
                 title={alertConfig.title}
@@ -746,220 +726,159 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
     },
-    headerBackground: {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        zIndex: 0,
+    headerSection: {
+        paddingHorizontal: layout.spacing.lg,
+        paddingBottom: layout.spacing.xxl + 12,
     },
-    fixedHeader: {
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        zIndex: 10,
-        paddingHorizontal: layout.spacing.xl,
-    },
-    headerContent: {
+    headerRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        height: 44,
+        minHeight: 48,
     },
-    backButton: {
+    headerSide: {
         width: 40,
         height: 40,
+        alignItems: 'center',
         justifyContent: 'center',
-        alignItems: 'flex-start',
+    },
+    headerCenter: {
+        flex: 1,
+        alignItems: 'center',
     },
     headerTitle: {
-        fontSize: 18,
+        fontSize: 17,
         fontFamily: 'Montserrat_700Bold',
-        textAlign: 'center',
+        color: '#fff',
+        letterSpacing: -0.2,
+    },
+    headerSubtitle: {
+        marginTop: 2,
+        fontSize: 12,
+        fontFamily: 'Montserrat_500Medium',
+        color: 'rgba(255,255,255,0.55)',
+    },
+    scroll: {
         flex: 1,
     },
-    scrollView: {
-        flex: 1,
-        zIndex: 1,
+    sheet: {
+        marginTop: -35,
+        borderTopLeftRadius: 50,
+        borderTopRightRadius: 50,
+        overflow: 'hidden',
+        paddingBottom: layout.spacing.lg,
     },
-    scrollContent: {
-        flexGrow: 1,
-    },
-    whiteSheet: {
-        borderTopLeftRadius: 40,
-        borderTopRightRadius: 40,
-        overflow: 'visible',
-    },
-    profileHeader: {
+    profileStrip: {
+        flexDirection: 'row',
         alignItems: 'center',
-        marginTop: -60,
-        marginBottom: layout.spacing.xl,
-    },
-    avatarContainer: {
-        width: 120,
-        height: 120,
-        borderRadius: 60,
-        borderWidth: 6,
-        justifyContent: 'center',
-        alignItems: 'center',
+        gap: 14,
+        paddingHorizontal: layout.spacing.lg,
+        paddingVertical: layout.spacing.lg,
+        borderBottomWidth: StyleSheet.hairlineWidth,
         marginBottom: layout.spacing.md,
-        position: 'relative',
     },
     avatar: {
-        width: '100%',
-        height: '100%',
-        borderRadius: 60,
-        justifyContent: 'center',
+        width: 52,
+        height: 52,
+        borderRadius: 26,
         alignItems: 'center',
+        justifyContent: 'center',
+        position: 'relative',
     },
     avatarText: {
-        fontSize: 40,
+        fontSize: 18,
         fontFamily: 'Montserrat_700Bold',
+        letterSpacing: -0.3,
     },
-    verifiedBadge: {
+    verifiedDot: {
         position: 'absolute',
-        bottom: 0,
-        right: 0,
-        backgroundColor: '#22c55e',
-        width: 32,
-        height: 32,
-        borderRadius: 16,
-        justifyContent: 'center',
+        right: -1,
+        bottom: -1,
+        width: 18,
+        height: 18,
+        borderRadius: 9,
+        backgroundColor: colorPalette.frozenLake[500],
         alignItems: 'center',
-        borderWidth: 3,
-        borderColor: 'white',
+        justifyContent: 'center',
+        borderWidth: 2,
+        borderColor: '#fff',
+    },
+    profileMeta: {
+        flex: 1,
+        gap: 2,
     },
     profileName: {
-        fontSize: 24,
+        fontSize: 17,
         fontFamily: 'Montserrat_700Bold',
-        marginBottom: 4,
-        textAlign: 'center',
+        letterSpacing: -0.2,
     },
     profileEmail: {
-        fontSize: 14,
-        fontFamily: 'Montserrat_500Medium',
-        textAlign: 'center',
-        marginBottom: 8,
+        fontSize: 13,
+        fontFamily: 'Montserrat_400Regular',
     },
-    regBadge: {
-        paddingHorizontal: 12,
-        paddingVertical: 4,
-        borderRadius: 12,
-    },
-    regText: {
+    profileReg: {
         fontSize: 12,
-        fontFamily: 'Montserrat_600SemiBold',
-    },
-    formContainer: {
-        paddingHorizontal: layout.spacing.xl,
+        fontFamily: 'Montserrat_500Medium',
+        marginTop: 2,
     },
     section: {
+        paddingHorizontal: layout.spacing.lg,
         marginBottom: layout.spacing.lg,
     },
-    sectionTitle: {
-        fontSize: 12,
-        fontFamily: 'Montserrat_700Bold',
-        marginBottom: layout.spacing.sm,
-        paddingLeft: layout.spacing.xs,
-        letterSpacing: 0.5,
+    sectionLabel: {
+        fontSize: 11,
+        fontFamily: 'Montserrat_600SemiBold',
+        letterSpacing: 0.6,
         textTransform: 'uppercase',
+        marginBottom: layout.spacing.sm,
+        paddingHorizontal: 2,
     },
-    sectionGroup: {
-        gap: 1,
-        overflow: 'hidden',
-        borderRadius: layout.borderRadius.lg,
+    sectionBody: {
+        borderTopWidth: StyleSheet.hairlineWidth,
+        borderBottomWidth: StyleSheet.hairlineWidth,
     },
-    settingItem: {
+    settingRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        padding: layout.spacing.md,
-        borderRadius: layout.borderRadius.md,
-        marginBottom: 1,
+        paddingVertical: 14,
+        gap: 12,
     },
-    settingLeft: {
-        flexDirection: 'row',
-        alignItems: 'center',
+    settingIcon: {
+        width: 22,
+        textAlign: 'center',
+    },
+    settingText: {
         flex: 1,
-    },
-    iconContainer: {
-        width: 36,
-        height: 36,
-        borderRadius: 10,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginRight: layout.spacing.md,
-    },
-    settingTextContainer: {
-        flex: 1,
+        gap: 2,
     },
     settingTitle: {
         fontSize: 15,
         fontFamily: 'Montserrat_600SemiBold',
-        marginBottom: 2,
+        letterSpacing: -0.2,
     },
     settingSubtitle: {
-        fontSize: 11,
-        fontFamily: 'Montserrat_500Medium',
-        opacity: 0.7,
+        fontSize: 12,
+        fontFamily: 'Montserrat_400Regular',
     },
-    settingRight: {
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    logoutButton: {
+    logoutBtn: {
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        paddingVertical: layout.spacing.md,
-        borderRadius: layout.borderRadius.lg,
-        gap: layout.spacing.sm,
-        marginTop: layout.spacing.md,
+        gap: 8,
+        marginHorizontal: layout.spacing.lg,
+        marginTop: layout.spacing.sm,
+        paddingVertical: 14,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderRadius: 12,
     },
     logoutText: {
-        fontSize: 16,
+        fontSize: 15,
         fontFamily: 'Montserrat_600SemiBold',
     },
     versionText: {
         textAlign: 'center',
-        marginTop: layout.spacing.xl,
+        marginTop: layout.spacing.lg,
         fontSize: 12,
         fontFamily: 'Montserrat_500Medium',
-        opacity: 0.5,
     },
-    skeleton: {
-        width: '100%',
-        height: '100%',
-        borderRadius: 8,
-    },
-    skeletonText: {
-        height: 16,
-        borderRadius: 8,
-        marginVertical: 4,
-    },
-    skeletonNameText: {
-        width: 180,
-        height: 24,
-        marginBottom: 8,
-    },
-    skeletonEmailText: {
-        width: 220,
-        height: 14,
-        marginBottom: 8,
-    },
-    skeletonRegText: {
-        width: 100,
-        height: 20,
-    },
-    skeletonSettingTitle: {
-        width: '70%',
-        height: 16,
-        marginBottom: 4,
-    },
-    skeletonSettingSubtitle: {
-        width: '50%',
-        height: 12,
-    }
 });
 

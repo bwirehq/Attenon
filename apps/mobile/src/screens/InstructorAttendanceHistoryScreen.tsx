@@ -19,7 +19,8 @@ import { getCurrentUser } from '../services/session';
 import { getInstructorAttendanceHistory, AttendanceHistorySession } from '../services/instructor-data';
 
 interface InstructorAttendanceHistoryScreenProps {
-    onBack: () => void;
+    onBack?: () => void;
+    hideBack?: boolean;
     onViewSummary: (sessionId: string) => void;
 }
 
@@ -30,6 +31,7 @@ const CACHE_KEY = 'instructor_attendance_history';
 
 export const InstructorAttendanceHistoryScreen = ({
     onBack,
+    hideBack,
     onViewSummary,
 }: InstructorAttendanceHistoryScreenProps) => {
     const { colors, isDark } = useTheme();
@@ -265,7 +267,10 @@ export const InstructorAttendanceHistoryScreen = ({
             {/* Scrollable Content */}
             <ScrollView
                 style={styles.scrollView}
-                contentContainerStyle={styles.scrollContent}
+                contentContainerStyle={[
+                    styles.scrollContent,
+                    { paddingBottom: hideBack ? 110 + insets.bottom : 0 },
+                ]}
                 showsVerticalScrollIndicator={false}
                 refreshControl={
                     <RefreshControl
@@ -328,9 +333,13 @@ export const InstructorAttendanceHistoryScreen = ({
             {/* Fixed Header Overlay */}
             <View style={[styles.fixedHeader, { paddingTop: insets.top + layout.spacing.md }]}>
                 <View style={styles.headerContent}>
-                    <TouchableOpacity onPress={onBack} style={styles.backButton}>
-                        <Ionicons name="arrow-back" size={24} color={colors.white} />
-                    </TouchableOpacity>
+                    {hideBack ? (
+                        <View style={{ width: 40 }} />
+                    ) : (
+                        <TouchableOpacity onPress={onBack} style={styles.backButton}>
+                            <Ionicons name="arrow-back" size={24} color={colors.white} />
+                        </TouchableOpacity>
+                    )}
                     <View style={styles.headerTitleSection}>
                         <Text style={[styles.headerTitle, { color: colors.white }]}>History</Text>
                         <Text style={[styles.headerSubtitle, { color: 'rgba(255,255,255,0.7)' }]}>

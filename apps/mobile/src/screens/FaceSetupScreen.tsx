@@ -18,8 +18,18 @@ import { registerFace } from '../services/face-api';
 import { getCurrentUser } from '../services/session';
 import { supabase } from '../lib/supabase';
 import { useFaceValidation } from '../hooks/useFaceValidation';
-import { Camera, useCameraDevice, useCameraPermission, useFrameProcessor } from 'react-native-vision-camera';
+import {
+    Camera,
+    useCameraPermission,
+    useFrameProcessor,
+    type CameraRuntimeError,
+} from 'react-native-vision-camera';
 import { useFaceDetector } from 'react-native-vision-camera-face-detector';
+import { useAttendanceCameraDevice } from '../hooks/useAttendanceCameraDevice';
+import {
+    captureAttendancePhoto,
+    isBenignSimulatorCameraError,
+} from '../utils/captureAttendancePhoto';
 import { Worklets } from 'react-native-worklets-core';
 
 interface FaceSetupScreenProps {
@@ -41,7 +51,7 @@ export const FaceSetupScreen = ({ onComplete, onSkip }: FaceSetupScreenProps) =>
     const fadeAnim = useRef(new Animated.Value(0)).current;
 
     // Vision Camera Setup
-    const device = useCameraDevice('front');
+    const device = useAttendanceCameraDevice();
     const { hasPermission, requestPermission } = useCameraPermission();
     const camera = useRef<Camera>(null);
 
@@ -87,6 +97,12 @@ export const FaceSetupScreen = ({ onComplete, onSkip }: FaceSetupScreenProps) =>
         }
     }, [hookError, capturedImage, isRegistered]);
 
+    const handleCameraError = useCallback((err: CameraRuntimeError) => {
+        if (isBenignSimulatorCameraError(err)) return;
+        console.warn('[FaceSetup] Camera error:', err);
+        setError(err.message || 'Camera error');
+    }, []);
+
     const handleTakePicture = useCallback(async () => {
         if (!camera.current || loading) return;
 
@@ -94,10 +110,7 @@ export const FaceSetupScreen = ({ onComplete, onSkip }: FaceSetupScreenProps) =>
         setError(null);
 
         try {
-            const photo = await camera.current.takePhoto({
-                flash: 'off',
-                enableShutterSound: false,
-            });
+            const photo = await captureAttendancePhoto(camera.current);
 
             setCapturedImage(`file://${photo.path}`);
             setIsCameraActive(false);
@@ -318,7 +331,9 @@ export const FaceSetupScreen = ({ onComplete, onSkip }: FaceSetupScreenProps) =>
                                     isActive={isCameraActive}
                                     ref={camera}
                                     photo={true}
+                                    video
                                     frameProcessor={frameProcessor}
+                                    onError={handleCameraError}
                                 />
                             ) : (
                                 <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20 }}>

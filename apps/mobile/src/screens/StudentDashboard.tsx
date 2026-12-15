@@ -1,11 +1,20 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, useWindowDimensions, RefreshControl, Animated } from 'react-native';
+import {
+    View,
+    Text,
+    StyleSheet,
+    TouchableOpacity,
+    ScrollView,
+    RefreshControl,
+    Animated,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTheme } from '../theme/useTheme';
 import { colorPalette } from '../theme/colors';
 import { layout } from '../theme/layout';
+import { brandAccent } from '../theme/status';
 import { getCurrentUser } from '../services/session';
 import { getStudentAttendance, getStudentClasses, getStudentStats } from '../services/data';
 import type { Profile, AttendanceLog } from '../lib/supabase';
@@ -14,8 +23,6 @@ import { useNotifications } from '../hooks/useNotifications';
 import { AttendanceApi } from '../services/attendance-api';
 
 const CACHE_KEY_DASHBOARD = '@student_dashboard_data';
-
-const GRID_GAP = layout.spacing.md;
 
 interface StudentDashboardProps {
     onNavigateToNotifications?: () => void;
@@ -36,10 +43,14 @@ interface AttendanceWithClass extends AttendanceLog {
     } | null;
 }
 
-export const StudentDashboard = ({ onNavigateToNotifications, onNavigateToSettings, onNavigateToFaceSetup, onNavigateToProfile, onNavigateToAttendanceHistory, onNavigateToSchedule, onNavigateToAllCourses, onNavigateToSelfAttendance, isActive }: StudentDashboardProps) => {
+export const StudentDashboard = ({
+    onNavigateToNotifications,
+    onNavigateToFaceSetup,
+    onNavigateToAttendanceHistory,
+    onNavigateToSelfAttendance,
+}: StudentDashboardProps) => {
     const { colors, isDark } = useTheme();
     const insets = useSafeAreaInsets();
-    const { width: SCREEN_WIDTH } = useWindowDimensions();
     const shimmerAnimation = useRef(new Animated.Value(0)).current;
     const [userProfile, setUserProfile] = useState<Profile | null>(null);
     const [loadingProfile, setLoadingProfile] = useState(true);
@@ -48,19 +59,17 @@ export const StudentDashboard = ({ onNavigateToNotifications, onNavigateToSettin
     const [loadingAttendance, setLoadingAttendance] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
 
-    // Summary Stats State
     const [totalCourses, setTotalCourses] = useState(0);
     const [overallAttendance, setOverallAttendance] = useState(0);
     const [todayClasses, setTodayClasses] = useState(0);
 
-    // Pending attendance sessions (Supabase Realtime - no polling)
-    const { pendingSessions, formatTimeRemaining, hasPending } = usePendingAttendance(userProfile?.id || null);
-
-    // Real notifications (Supabase Realtime)
+    const { pendingSessions, formatTimeRemaining, hasPending } = usePendingAttendance(
+        userProfile?.id || null
+    );
     const { unreadCount: notificationCount } = useNotifications(userProfile?.id || null);
 
     useEffect(() => {
-        Animated.loop(
+        const animation = Animated.loop(
             Animated.sequence([
                 Animated.timing(shimmerAnimation, {
                     toValue: 1,
@@ -73,7 +82,9 @@ export const StudentDashboard = ({ onNavigateToNotifications, onNavigateToSettin
                     useNativeDriver: true,
                 }),
             ])
-        ).start();
+        );
+        animation.start();
+        return () => animation.stop();
     }, []);
 
     const shimmerOpacity = shimmerAnimation.interpolate({
@@ -83,9 +94,10 @@ export const StudentDashboard = ({ onNavigateToNotifications, onNavigateToSettin
 
     const loadCachedData = async () => {
         try {
-            // Try to get user first to use user-specific cache key
             const currentUser = await getCurrentUser();
-            const cacheKey = currentUser ? `${CACHE_KEY_DASHBOARD}_${currentUser.id}` : CACHE_KEY_DASHBOARD;
+            const cacheKey = currentUser
+                ? `${CACHE_KEY_DASHBOARD}_${currentUser.id}`
+                : CACHE_KEY_DASHBOARD;
             const cachedData = await AsyncStorage.getItem(cacheKey);
             if (cachedData) {
                 const parsed = JSON.parse(cachedData);
@@ -118,30 +130,25 @@ export const StudentDashboard = ({ onNavigateToNotifications, onNavigateToSettin
             setUserProfile(profile);
 
             if (profile) {
-                // First, get the classes to know which expired sessions to process
                 const classes = await getStudentClasses(profile.id);
-                const classIds = classes.map(c => c.id);
+                const classIds = classes.map((c) => c.id);
 
-                // Process any expired sessions to ensure THIS student's absent records are created
-                // Pass the student's ID so it only marks THEM as absent (RLS prevents marking others)
                 if (classIds.length > 0) {
                     await AttendanceApi.processExpiredSessions(classIds, profile.id);
                 }
 
-                // Now fetch attendance and stats (will include any newly created absent records)
                 const [attendance, stats] = await Promise.all([
                     getStudentAttendance(profile.id),
-                    getStudentStats(profile.id)
+                    getStudentStats(profile.id),
                 ]);
 
                 const recentAtt = (attendance as AttendanceWithClass[]).slice(0, 3);
                 const coursesCount = classes.length;
                 const attPercentage = Math.round(stats.percentage);
 
-                // Calculate today's classes
                 const today = new Date().toLocaleDateString('en-US', { weekday: 'long' });
-                const forToday = classes.filter(c =>
-                    c.schedule && c.schedule.toLowerCase().includes(today.toLowerCase())
+                const forToday = classes.filter(
+                    (c) => c.schedule && c.schedule.toLowerCase().includes(today.toLowerCase())
                 ).length;
 
                 setRecentAttendance(recentAtt);
@@ -149,7 +156,6 @@ export const StudentDashboard = ({ onNavigateToNotifications, onNavigateToSettin
                 setOverallAttendance(attPercentage);
                 setTodayClasses(forToday);
 
-                // Cache the dashboard data with user-specific key (exclude sensitive fields like face_encoding)
                 const cacheKey = `${CACHE_KEY_DASHBOARD}_${profile.id}`;
                 const safeProfile = {
                     id: profile.id,
@@ -159,13 +165,16 @@ export const StudentDashboard = ({ onNavigateToNotifications, onNavigateToSettin
                     avatar_url: profile.avatar_url,
                     is_face_registered: profile.is_face_registered,
                 };
-                await AsyncStorage.setItem(cacheKey, JSON.stringify({
-                    userProfile: safeProfile,
-                    recentAttendance: recentAtt,
-                    totalCourses: coursesCount,
-                    overallAttendance: attPercentage,
-                    todayClasses: forToday,
-                }));
+                await AsyncStorage.setItem(
+                    cacheKey,
+                    JSON.stringify({
+                        userProfile: safeProfile,
+                        recentAttendance: recentAtt,
+                        totalCourses: coursesCount,
+                        overallAttendance: attPercentage,
+                        todayClasses: forToday,
+                    })
+                );
             }
         } catch (error) {
             console.error('Error initializing dashboard:', error);
@@ -187,99 +196,20 @@ export const StudentDashboard = ({ onNavigateToNotifications, onNavigateToSettin
 
     const formatDate = (dateString: string): string => {
         const date = new Date(dateString);
-        const options: Intl.DateTimeFormatOptions = {
+        return date.toLocaleDateString('en-US', {
             month: 'short',
             day: 'numeric',
             year: 'numeric',
-        };
-        return date.toLocaleDateString('en-US', options);
+        });
     };
 
     const formatTime = (dateString: string): string => {
         const date = new Date(dateString);
-        const options: Intl.DateTimeFormatOptions = {
+        return date.toLocaleTimeString('en-US', {
             hour: '2-digit',
             minute: '2-digit',
             hour12: true,
-        };
-        return date.toLocaleTimeString('en-US', options);
-    };
-
-    const menuItems: Array<{
-        id: string;
-        icon: string;
-        label: string;
-        onPress: () => void;
-        color?: 'frozenLake' | 'inkBlack' | 'yellowGreen' | null;
-    }> = [
-            { id: '1', icon: 'calendar-outline', label: 'My Schedule', onPress: () => { onNavigateToSchedule?.(); }, color: 'frozenLake' },
-            { id: '2', icon: 'bar-chart-outline', label: 'Attendance & Stats', onPress: () => { onNavigateToAttendanceHistory?.(); }, color: 'inkBlack' },
-            { id: '4', icon: 'library-outline', label: 'My Courses', onPress: () => { onNavigateToAllCourses?.(); }, color: 'frozenLake' },
-            { id: '6', icon: 'person-outline', label: 'Profile', onPress: () => { onNavigateToProfile?.(); }, color: 'frozenLake' },
-            { id: '7', icon: 'settings-outline', label: 'Settings', onPress: () => { onNavigateToSettings?.(); }, color: 'inkBlack' },
-            { id: '8', icon: 'help-circle-outline', label: 'Help & Support', onPress: () => { }, color: 'frozenLake' },
-        ];
-
-
-    // Calculate button size based on current screen width
-    const SCREEN_PADDING = layout.spacing.xl;
-    const BUTTON_SIZE = (SCREEN_WIDTH - (SCREEN_PADDING * 2) - (GRID_GAP * 2)) / 3;
-
-    const iconSize = 28;
-
-    const renderMenuItem = (item: typeof menuItems[0]) => {
-        const getColorPalette = (colorName: string | null | undefined) => {
-            if (!colorName) return null;
-            return colorPalette[colorName as keyof typeof colorPalette];
-        };
-
-        const itemColor = getColorPalette(item.color ?? null);
-        const hasColor = itemColor !== null;
-
-        return (
-            <TouchableOpacity
-                key={item.id}
-                style={[
-                    styles.menuButton,
-                    {
-                        backgroundColor: hasColor
-                            ? (isDark ? itemColor[900] : itemColor[100])
-                            : (isDark ? colorPalette.grey[100] : colors.text.primary),
-                        width: BUTTON_SIZE,
-                        height: BUTTON_SIZE,
-                        minHeight: 100,
-                    }
-                ]}
-                onPress={item.onPress}
-                activeOpacity={0.8}
-            >
-                <View style={styles.iconContainer}>
-                    <Ionicons
-                        name={item.icon as any}
-                        size={iconSize}
-                        color={hasColor
-                            ? (isDark ? itemColor[300] : itemColor[600])
-                            : (isDark ? colors.black : colors.white)
-                        }
-                    />
-                </View>
-                <Text
-                    style={[
-                        styles.menuButtonText,
-                        {
-                            color: hasColor
-                                ? (isDark ? itemColor[100] : itemColor[900])
-                                : (isDark ? colors.black : colors.white),
-                        }
-                    ]}
-                    numberOfLines={2}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.8}
-                >
-                    {item.label}
-                </Text>
-            </TouchableOpacity>
-        );
+        });
     };
 
     const getGreeting = () => {
@@ -293,394 +223,399 @@ export const StudentDashboard = ({ onNavigateToNotifications, onNavigateToSettin
         if (!fullName) return 'Student';
         const nameParts = fullName.trim().split(' ');
         const name = nameParts[0] || 'Student';
-        // Proper Case
         return name.charAt(0).toUpperCase() + name.slice(1).toLowerCase();
     };
 
     const displayName = getFirstName(userProfile?.full_name);
+    const accent = isDark ? brandAccent.dark : brandAccent.light;
+    const presentColor = isDark ? '#4ADE80' : '#1F9D5C';
+    const lateColor = isDark ? '#FBBF24' : '#C97C06';
+    const absentColor = isDark ? '#F87171' : '#DC3E42';
+    const sheetBg = isDark ? colorPalette.grey[900] : colors.white;
+    const rateColor =
+        overallAttendance >= 75
+            ? presentColor
+            : overallAttendance >= 50
+              ? lateColor
+              : absentColor;
 
-    const SkeletonBox = ({ style }: { style?: any }) => (
-        <Animated.View
-            style={[
-                {
-                    backgroundColor: isDark ? colorPalette.grey[700] : colorPalette.grey[200],
-                    borderRadius: 8,
-                    opacity: shimmerOpacity,
-                },
-                style,
-            ]}
-        />
-    );
-
-    const ActivityItemSkeleton = () => (
-        <View style={[styles.historyItem, {
-            backgroundColor: isDark ? colorPalette.grey[900] : colors.white,
-        }]}>
-            <View style={styles.historyLeft}>
-                <SkeletonBox style={styles.historyIconContainer} />
-                <View style={styles.historyInfo}>
-                    <SkeletonBox style={{ width: 100, height: 14, marginBottom: 6 }} />
-                    <SkeletonBox style={{ width: 150, height: 12 }} />
-                </View>
-            </View>
-            <SkeletonBox style={{ width: 60, height: 28, borderRadius: 14 }} />
-        </View>
-    );
-
-    const RecentActivitySkeleton = () => (
-        <View style={styles.historyList}>
-            {[1, 2, 3].map((i) => (
-                <ActivityItemSkeleton key={i} />
-            ))}
-        </View>
-    );
+    // Sheet / page fill must match under the floating tab dock. The dock's
+    // safe-area padding is transparent — a black screen root shows as a void.
+    const pageFill = sheetBg;
 
     return (
-        <ScrollView
-            style={[styles.container, { backgroundColor: colors.black }]}
-            contentContainerStyle={{ flexGrow: 1 }}
-            showsVerticalScrollIndicator={false}
-            refreshControl={
-                <RefreshControl
-                    refreshing={refreshing}
-                    onRefresh={onRefresh}
-                    colors={[colors.primary]} // Android
-                    tintColor={colors.white} // iOS (white looks better on black header)
-                />
-            }
-        >
-            {/* Header Section */}
-            <View
-                style={[
-                    styles.headerSection,
-                    {
-                        backgroundColor: colors.black,
-                        paddingTop: insets.top + layout.spacing.md,
-                    },
-                ]}
+        <View style={[styles.container, { backgroundColor: pageFill }]}>
+            <ScrollView
+                style={[styles.scrollView, { backgroundColor: pageFill }]}
+                contentContainerStyle={{ flexGrow: 1, paddingBottom: 110 + insets.bottom }}
+                showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={onRefresh}
+                        colors={[colors.primary]}
+                        tintColor={colors.white}
+                    />
+                }
             >
-                <View style={styles.headerContent}>
-                    <View style={styles.headerLeft}>
-                        <View style={styles.greetingRow}>
+                <View
+                    style={[
+                        styles.headerSection,
+                        {
+                            backgroundColor: colors.black,
+                            paddingTop: insets.top + layout.spacing.md,
+                        },
+                    ]}
+                >
+                    <View style={styles.headerContent}>
+                        <View style={styles.headerLeft}>
                             <Text style={[styles.greeting, { color: colors.white }]}>
                                 {getGreeting()}
                             </Text>
+                            {loadingProfile && isInitialLoad ? (
+                                <Animated.View
+                                    style={{
+                                        width: 180,
+                                        height: 32,
+                                        backgroundColor: 'rgba(255,255,255,0.2)',
+                                        borderRadius: 8,
+                                        marginTop: 4,
+                                        opacity: shimmerOpacity,
+                                    }}
+                                />
+                            ) : (
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                    <Text
+                                        style={[styles.name, { color: colors.white }]}
+                                        numberOfLines={1}
+                                    >
+                                        {displayName}
+                                    </Text>
+                                    {userProfile?.is_face_registered ? (
+                                        <Ionicons
+                                            name="checkmark-circle"
+                                            size={20}
+                                            color={accent}
+                                        />
+                                    ) : null}
+                                </View>
+                            )}
                         </View>
-                        {loadingProfile && isInitialLoad ? (
-                            <Animated.View style={{
-                                width: 180,
-                                height: 32,
-                                backgroundColor: 'rgba(255,255,255,0.2)',
-                                borderRadius: 8,
-                                marginTop: 4,
-                                opacity: shimmerOpacity,
-                            }} />
-                        ) : (
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                                <Text style={[styles.name, { color: colors.white }]} numberOfLines={1}>
-                                    {displayName}
-                                </Text>
-                                {userProfile?.is_face_registered && (
-                                    <Ionicons
-                                        name="checkmark-circle"
-                                        size={20}
-                                        color="#22c55e"
-                                    />
-                                )}
-                            </View>
-                        )}
+                        <TouchableOpacity
+                            style={styles.notificationButton}
+                            onPress={() => onNavigateToNotifications?.()}
+                            activeOpacity={0.7}
+                        >
+                            <Ionicons name="notifications-outline" size={24} color={colors.white} />
+                            {notificationCount > 0 ? (
+                                <View
+                                    style={[
+                                        styles.notificationBadge,
+                                        {
+                                            backgroundColor: '#EF4444',
+                                            borderColor: colors.black,
+                                        },
+                                    ]}
+                                >
+                                    <Text style={[styles.badgeText, { color: colors.white }]}>
+                                        {notificationCount > 9 ? '9+' : notificationCount}
+                                    </Text>
+                                </View>
+                            ) : null}
+                        </TouchableOpacity>
                     </View>
-                    <TouchableOpacity
-                        style={styles.notificationButton}
-                        onPress={() => onNavigateToNotifications?.()}
-                        activeOpacity={0.7}
-                    >
-                        <Ionicons
-                            name="notifications-outline"
-                            size={24}
-                            color={colors.white}
-                        />
-                        {notificationCount > 0 && (
-                            <View style={[styles.notificationBadge, { backgroundColor: '#EF4444', borderColor: isDark ? colorPalette.grey[900] : colors.primary }]}>
-                                <Text style={[styles.badgeText, { color: colors.white }]}>{notificationCount}</Text>
-                            </View>
-                        )}
-                    </TouchableOpacity>
-                </View>
 
-                {/* Quick Stats or Face Verification Button */}
-                {loadingProfile && isInitialLoad ? (
-                    <View style={styles.headerStats}>
-                        {[1, 2, 3].map((i) => (
-                            <View key={i} style={styles.headerStatItem}>
-                                <Animated.View style={[styles.headerStatIcon, {
-                                    backgroundColor: 'rgba(255, 255, 255, 0.15)',
-                                    opacity: shimmerOpacity,
-                                }]} />
-                                <Animated.View style={{
-                                    width: 40,
-                                    height: 28,
-                                    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-                                    borderRadius: 6,
-                                    marginBottom: layout.spacing.xs,
-                                    opacity: shimmerOpacity,
-                                }} />
-                                <Animated.View style={{
-                                    width: 55,
-                                    height: 12,
-                                    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-                                    borderRadius: 4,
-                                    opacity: shimmerOpacity,
-                                }} />
-                            </View>
-                        ))}
-                    </View>
-                ) : userProfile?.is_face_registered ? (
-                    <View style={styles.headerStats}>
-                        <View style={styles.headerStatItem}>
-                            <View style={[styles.headerStatIcon, {
-                                backgroundColor: 'rgba(255, 255, 255, 0.15)',
-                            }]}>
+                    {loadingProfile && isInitialLoad ? (
+                        <View style={styles.headerStats}>
+                            <Animated.View
+                                style={[styles.sideStatSkeleton, { opacity: shimmerOpacity }]}
+                            />
+                            <Animated.View
+                                style={[styles.rateRingSkeleton, { opacity: shimmerOpacity }]}
+                            />
+                            <Animated.View
+                                style={[styles.sideStatSkeleton, { opacity: shimmerOpacity }]}
+                            />
+                        </View>
+                    ) : userProfile?.is_face_registered ? (
+                        <View style={styles.headerStats}>
+                            <View style={styles.sideStat}>
                                 <Ionicons
                                     name="library-outline"
-                                    size={28}
-                                    color={colors.white}
+                                    size={18}
+                                    color="rgba(255,255,255,0.7)"
                                 />
+                                <Text style={styles.sideStatValue}>{totalCourses}</Text>
+                                <Text style={styles.sideStatLabel}>Courses</Text>
                             </View>
-                            <Text style={[styles.headerStatValue, { color: colors.white }]}>
-                                {totalCourses}
-                            </Text>
-                            <Text style={[styles.headerStatLabel, { color: 'rgba(255, 255, 255, 0.7)' }]}>
-                                Courses
-                            </Text>
-                        </View>
 
-                        <View style={styles.headerStatItem}>
-                            <View style={[styles.headerStatIcon, {
-                                backgroundColor: 'rgba(255, 255, 255, 0.15)',
-                            }]}>
-                                <Ionicons
-                                    name="checkmark-circle-outline"
-                                    size={28}
-                                    color={colors.white}
-                                />
-                            </View>
-                            <Text style={[styles.headerStatValue, { color: colors.white }]}>
-                                {overallAttendance}%
-                            </Text>
-                            <Text style={[styles.headerStatLabel, { color: 'rgba(255, 255, 255, 0.7)' }]}>
-                                Attendance
-                            </Text>
-                        </View>
+                            <TouchableOpacity
+                                activeOpacity={0.85}
+                                onPress={() => onNavigateToAttendanceHistory?.()}
+                                style={[styles.rateRing, { borderColor: rateColor }]}
+                            >
+                                <Text style={[styles.rateValue, { color: rateColor }]}>
+                                    {overallAttendance}%
+                                </Text>
+                                <Text style={styles.rateLabel}>Attendance</Text>
+                            </TouchableOpacity>
 
-                        <View style={styles.headerStatItem}>
-                            <View style={[styles.headerStatIcon, {
-                                backgroundColor: 'rgba(255, 255, 255, 0.15)',
-                            }]}>
+                            <View style={styles.sideStat}>
                                 <Ionicons
                                     name="calendar-outline"
-                                    size={28}
-                                    color={colors.white}
+                                    size={18}
+                                    color="rgba(255,255,255,0.7)"
                                 />
+                                <Text style={styles.sideStatValue}>{todayClasses}</Text>
+                                <Text style={styles.sideStatLabel}>Today</Text>
                             </View>
-                            <Text style={[styles.headerStatValue, { color: colors.white }]}>
-                                {todayClasses}
-                            </Text>
-                            <Text style={[styles.headerStatLabel, { color: 'rgba(255, 255, 255, 0.7)' }]}>
-                                Today
-                            </Text>
                         </View>
-                    </View>
-                ) : (
-                    <View style={styles.faceVerifyContainer}>
-                        <TouchableOpacity
-                            style={[styles.faceVerifyButton, { backgroundColor: 'rgba(255, 255, 255, 0.15)' }]}
-                            onPress={() => onNavigateToFaceSetup?.()}
-                            activeOpacity={0.8}
-                        >
-                            <Ionicons
-                                name="scan-outline"
-                                size={20}
-                                color={colors.white}
-                                style={{ marginRight: 8 }}
-                            />
-                            <Text style={[styles.faceVerifyButtonText, { color: colors.white }]}>
-                                VERIFY FACE
-                            </Text>
-                        </TouchableOpacity>
-
-                        <View style={styles.privacyGuarantee}>
-                            <Ionicons name="lock-closed-outline" size={12} color="rgba(255,255,255,0.4)" />
-                            <Text style={styles.privacyText}>Biometrics are encrypted and stored securely.</Text>
+                    ) : (
+                        <View style={styles.faceVerifyContainer}>
+                            <TouchableOpacity
+                                style={[
+                                    styles.faceVerifyButton,
+                                    { backgroundColor: 'rgba(255, 255, 255, 0.15)' },
+                                ]}
+                                onPress={() => onNavigateToFaceSetup?.()}
+                                activeOpacity={0.8}
+                            >
+                                <Ionicons
+                                    name="scan-outline"
+                                    size={20}
+                                    color={colors.white}
+                                    style={{ marginRight: 8 }}
+                                />
+                                <Text
+                                    style={[styles.faceVerifyButtonText, { color: colors.white }]}
+                                >
+                                    VERIFY FACE
+                                </Text>
+                            </TouchableOpacity>
+                            <View style={styles.privacyGuarantee}>
+                                <Ionicons
+                                    name="lock-closed-outline"
+                                    size={12}
+                                    color="rgba(255,255,255,0.4)"
+                                />
+                                <Text style={styles.privacyText}>
+                                    Biometrics are encrypted and stored securely.
+                                </Text>
+                            </View>
                         </View>
-                    </View>
-                )}
-            </View>
+                    )}
+                </View>
 
-            {/* Pending Attendance Banner (Realtime subscription) */}
-            {hasPending && pendingSessions.length > 0 && (
-                <View style={styles.pendingBannerContainer}>
-                    {pendingSessions.map((session) => (
-                        <TouchableOpacity
-                            key={session.id}
-                            style={[styles.pendingBanner, { backgroundColor: colorPalette.frozenLake[500] }]}
-                            onPress={() => onNavigateToSelfAttendance?.(session.id, session.course_title)}
-                            activeOpacity={0.9}
-                        >
-                            <View style={styles.pendingBannerContent}>
-                                <View style={styles.pendingBannerInfo}>
-                                    <Ionicons name="scan" size={24} color="#fff" />
-                                    <View style={styles.pendingBannerText}>
-                                        <Text style={styles.pendingBannerTitle}>Mark Attendance Now</Text>
-                                        <Text style={styles.pendingBannerCourse}>
-                                            {session.course_code} - {session.course_title}
+                {hasPending && pendingSessions.length > 0 ? (
+                    <View style={styles.pendingBannerContainer}>
+                        {pendingSessions.map((session) => (
+                            <TouchableOpacity
+                                key={session.id}
+                                style={[
+                                    styles.pendingBanner,
+                                    { backgroundColor: colorPalette.frozenLake[500] },
+                                ]}
+                                onPress={() =>
+                                    onNavigateToSelfAttendance?.(
+                                        session.id,
+                                        session.course_title
+                                    )
+                                }
+                                activeOpacity={0.9}
+                            >
+                                <View style={styles.pendingBannerContent}>
+                                    <View style={styles.pendingBannerInfo}>
+                                        <Ionicons name="scan" size={24} color="#fff" />
+                                        <View style={styles.pendingBannerText}>
+                                            <Text style={styles.pendingBannerTitle}>
+                                                Mark Attendance Now
+                                            </Text>
+                                            <Text style={styles.pendingBannerCourse}>
+                                                {session.course_code} - {session.course_title}
+                                            </Text>
+                                        </View>
+                                    </View>
+                                    <View style={styles.pendingBannerTimer}>
+                                        <Text style={styles.pendingTimerText}>
+                                            {formatTimeRemaining(session.id)}
                                         </Text>
                                     </View>
                                 </View>
-                                <View style={styles.pendingBannerTimer}>
-                                    <Text style={styles.pendingTimerText}>{formatTimeRemaining(session.id)}</Text>
-                                </View>
-                            </View>
+                            </TouchableOpacity>
+                        ))}
+                    </View>
+                ) : null}
+
+                <View
+                    style={[
+                        styles.contentSection,
+                        {
+                            backgroundColor: sheetBg,
+                            paddingBottom: Math.max(insets.bottom, layout.spacing.xl),
+                            minHeight: layout.window.height * 0.55,
+                            flexGrow: 1,
+                        },
+                    ]}
+                >
+                    <View style={styles.sectionHeader}>
+                        <Text style={[styles.sectionTitle, { color: colors.text.primary }]}>
+                            Recent Activity
+                        </Text>
+                        <TouchableOpacity
+                            onPress={() => onNavigateToAttendanceHistory?.()}
+                            hitSlop={8}
+                        >
+                            <Text style={[styles.seeAll, { color: accent }]}>See all</Text>
                         </TouchableOpacity>
-                    ))}
-                </View>
-            )}
+                    </View>
 
-            {/* Content Section */}
-            <View style={[
-                styles.contentSection,
-                {
-                    backgroundColor: colors.white,
-                    paddingBottom: Math.max(insets.bottom, layout.spacing.xl),
-                    paddingHorizontal: layout.spacing.xl,
-                    paddingTop: layout.spacing.xxl * 2,
-                    minHeight: layout.window.height * 0.6 // Ensure white background covers bottom
-                }
-            ]}>
-                {/* Quick Actions */}
-                <Text style={[styles.sectionTitle, {
-                    color: colors.text.primary,
-                    marginTop: userProfile && !userProfile.is_face_registered ? layout.spacing.lg : 0,
-                    marginBottom: layout.spacing.md,
-                }]}>Quick Actions</Text>
-
-                <View style={styles.gridContainer}>
-                    {menuItems.map((item) => renderMenuItem(item))}
-                </View>
-
-                {/* Recent Activity */}
-                <Text style={[styles.sectionTitle, {
-                    color: colors.text.primary,
-                    marginTop: layout.spacing.xl,
-                    marginBottom: layout.spacing.md,
-                }]}>Recent Activity</Text>
-
-                <View style={styles.historyList}>
-                    {loadingAttendance && isInitialLoad ? (
-                        <>
-                            {[1, 2, 3].map((i) => (
-                                <Animated.View key={i} style={[styles.historyItem, {
-                                    backgroundColor: isDark ? colorPalette.grey[900] : colors.white,
-                                }]}>
-                                    <Animated.View style={[styles.historyIconContainer, {
-                                        backgroundColor: isDark ? colorPalette.grey[800] : colorPalette.grey[200],
-                                        opacity: shimmerOpacity,
-                                    }]} />
-                                    <View style={[styles.historyInfo, { flex: 1 }]}>
-                                        <Animated.View style={{
-                                            width: 100,
-                                            height: 14,
-                                            backgroundColor: isDark ? colorPalette.grey[700] : colorPalette.grey[200],
-                                            borderRadius: 6,
-                                            marginBottom: 6,
-                                            opacity: shimmerOpacity,
-                                        }} />
-                                        <Animated.View style={{
-                                            width: 150,
-                                            height: 12,
-                                            backgroundColor: isDark ? colorPalette.grey[700] : colorPalette.grey[200],
-                                            borderRadius: 6,
-                                            opacity: shimmerOpacity,
-                                        }} />
+                    <View style={styles.historyList}>
+                        {loadingAttendance && isInitialLoad ? (
+                            [1, 2, 3].map((i, idx, arr) => (
+                                <Animated.View
+                                    key={i}
+                                    style={[
+                                        styles.historyItem,
+                                        idx < arr.length - 1 && {
+                                            borderBottomWidth: StyleSheet.hairlineWidth,
+                                            borderBottomColor: isDark
+                                                ? 'rgba(255,255,255,0.08)'
+                                                : 'rgba(0,0,0,0.08)',
+                                        },
+                                        { opacity: shimmerOpacity },
+                                    ]}
+                                >
+                                    <View
+                                        style={[
+                                            styles.historyIconContainer,
+                                            {
+                                                backgroundColor: isDark
+                                                    ? colorPalette.grey[800]
+                                                    : colorPalette.grey[100],
+                                            },
+                                        ]}
+                                    />
+                                    <View style={styles.historyInfo}>
+                                        <View
+                                            style={{
+                                                width: 100,
+                                                height: 14,
+                                                borderRadius: 6,
+                                                backgroundColor: isDark
+                                                    ? colorPalette.grey[700]
+                                                    : colorPalette.grey[200],
+                                                marginBottom: 6,
+                                            }}
+                                        />
+                                        <View
+                                            style={{
+                                                width: 150,
+                                                height: 12,
+                                                borderRadius: 6,
+                                                backgroundColor: isDark
+                                                    ? colorPalette.grey[700]
+                                                    : colorPalette.grey[200],
+                                            }}
+                                        />
                                     </View>
-                                    <Animated.View style={{
-                                        width: 60,
-                                        height: 28,
-                                        backgroundColor: isDark ? colorPalette.grey[700] : colorPalette.grey[200],
-                                        borderRadius: 14,
-                                        opacity: shimmerOpacity,
-                                    }} />
                                 </Animated.View>
-                            ))}
-                        </>
-                    ) : recentAttendance.length === 0 ? (
-                        <View style={[styles.historyItem, {
-                            backgroundColor: isDark ? colorPalette.grey[900] : colors.white,
-                            justifyContent: 'center',
-                            alignItems: 'center',
-                            paddingVertical: layout.spacing.xl,
-                        }]}>
-                            <Text style={{ color: colors.text.secondary }}>No recent activity</Text>
-                        </View>
-                    ) : (
-                        recentAttendance.map(item => {
-                            const status = item.status.charAt(0).toUpperCase() + item.status.slice(1);
-                            const isPresent = item.status === 'present';
-                            const isLate = item.status === 'late';
+                            ))
+                        ) : recentAttendance.length === 0 ? (
+                            <View style={styles.emptyRecent}>
+                                <Ionicons
+                                    name="time-outline"
+                                    size={28}
+                                    color={colors.text.tertiary}
+                                />
+                                <Text style={{ color: colors.text.secondary, marginTop: 8 }}>
+                                    No recent activity
+                                </Text>
+                            </View>
+                        ) : (
+                            recentAttendance.map((item, idx) => {
+                                const isPresent = item.status === 'present';
+                                const isLate = item.status === 'late';
+                                const statusColor = isPresent
+                                    ? presentColor
+                                    : isLate
+                                      ? isDark
+                                          ? '#FBBF24'
+                                          : '#C97C06'
+                                      : isDark
+                                        ? '#F87171'
+                                        : '#DC3E42';
+                                const statusBg = isDark
+                                    ? 'rgba(255,255,255,0.06)'
+                                    : colorPalette.grey[100];
 
-                            return (
-                                <View key={item.id} style={[styles.historyItem, {
-                                    backgroundColor: isDark ? colorPalette.grey[900] : colors.white,
-                                }]}>
-                                    <View style={styles.historyLeft}>
-                                        <View style={[styles.historyIconContainer, {
-                                            backgroundColor: isPresent || isLate
-                                                ? (isDark ? 'rgba(34, 197, 94, 0.2)' : 'rgba(34, 197, 94, 0.1)')
-                                                : (isDark ? colorPalette.grey[800] : colorPalette.grey[200]),
-                                        }]}>
+                                return (
+                                    <TouchableOpacity
+                                        key={item.id}
+                                        activeOpacity={0.7}
+                                        onPress={() => onNavigateToAttendanceHistory?.()}
+                                        style={[
+                                            styles.historyItem,
+                                            idx < recentAttendance.length - 1 && {
+                                                borderBottomWidth: StyleSheet.hairlineWidth,
+                                                borderBottomColor: isDark
+                                                    ? 'rgba(255,255,255,0.08)'
+                                                    : 'rgba(0,0,0,0.08)',
+                                            },
+                                        ]}
+                                    >
+                                        <View
+                                            style={[
+                                                styles.historyIconContainer,
+                                                { backgroundColor: statusBg },
+                                            ]}
+                                        >
                                             <Ionicons
-                                                name={isPresent ? 'checkmark-circle' : isLate ? 'time' : 'close-circle'}
+                                                name={
+                                                    isPresent
+                                                        ? 'checkmark-circle'
+                                                        : isLate
+                                                          ? 'time'
+                                                          : 'close-circle'
+                                                }
                                                 size={20}
-                                                color={isPresent || isLate
-                                                    ? '#22C55E'
-                                                    : colors.text.secondary}
+                                                color={statusColor}
                                             />
                                         </View>
                                         <View style={styles.historyInfo}>
-                                            <Text style={[styles.historyCourse, {
-                                                color: colors.text.primary,
-                                            }]}>{item.classes?.course_code || 'Unknown Course'}</Text>
-                                            <Text style={[styles.historyDate, {
-                                                color: colors.text.secondary,
-                                            }]}>{formatDate(item.timestamp)} • {formatTime(item.timestamp)}</Text>
+                                            <Text
+                                                style={[
+                                                    styles.historyCourse,
+                                                    { color: colors.text.primary },
+                                                ]}
+                                                numberOfLines={1}
+                                            >
+                                                {item.classes?.course_code || 'Course'}
+                                            </Text>
+                                            <Text
+                                                style={[
+                                                    styles.historyDate,
+                                                    { color: colors.text.secondary },
+                                                ]}
+                                                numberOfLines={1}
+                                            >
+                                                {formatDate(item.timestamp)} •{' '}
+                                                {formatTime(item.timestamp)}
+                                            </Text>
                                         </View>
-                                    </View>
-                                    <View style={[
-                                        styles.statusBadge,
-                                        {
-                                            backgroundColor: isPresent || isLate
-                                                ? (isDark ? 'rgba(34, 197, 94, 0.2)' : 'rgba(34, 197, 94, 0.1)')
-                                                : (isDark ? colorPalette.grey[800] : colorPalette.grey[200]),
-                                        }
-                                    ]}>
-                                        <Text style={[
-                                            styles.statusText,
-                                            {
-                                                color: isPresent || isLate
-                                                    ? '#22C55E'
-                                                    : colors.text.secondary,
-                                            }
-                                        ]}>
-                                            {status}
+                                        <Text
+                                            style={[styles.statusText, { color: statusColor }]}
+                                        >
+                                            {item.status.charAt(0).toUpperCase() +
+                                                item.status.slice(1)}
                                         </Text>
-                                    </View>
-                                </View>
-                            );
-                        })
-                    )}
+                                    </TouchableOpacity>
+                                );
+                            })
+                        )}
+                    </View>
                 </View>
-            </View>
-        </ScrollView>
+            </ScrollView>
+        </View>
     );
 };
 
@@ -690,7 +625,7 @@ const styles = StyleSheet.create({
     },
     headerSection: {
         paddingHorizontal: layout.spacing.xl,
-        paddingBottom: layout.spacing.xxl * 2,
+        paddingBottom: layout.spacing.xxl + 8,
         overflow: 'hidden',
     },
     headerContent: {
@@ -714,30 +649,62 @@ const styles = StyleSheet.create({
     },
     headerStats: {
         flexDirection: 'row',
-        justifyContent: 'space-around',
-        marginTop: layout.spacing.xl,
-        paddingBottom: layout.spacing.lg,
-    },
-    headerStatItem: {
         alignItems: 'center',
+        justifyContent: 'space-between',
+        marginTop: layout.spacing.lg,
+        paddingBottom: layout.spacing.sm,
+        paddingHorizontal: 4,
+    },
+    sideStat: {
         flex: 1,
-    },
-    headerStatIcon: {
-        width: 56,
-        height: 56,
-        borderRadius: 28,
-        justifyContent: 'center',
         alignItems: 'center',
-        marginBottom: layout.spacing.md,
+        gap: 6,
     },
-    headerStatValue: {
-        fontSize: 28,
+    sideStatValue: {
+        fontSize: 24,
         fontFamily: 'Montserrat_700Bold',
-        marginBottom: layout.spacing.xs,
+        color: '#fff',
+        letterSpacing: -0.4,
     },
-    headerStatLabel: {
+    sideStatLabel: {
+        fontSize: 11,
+        fontFamily: 'Montserrat_500Medium',
+        color: 'rgba(255,255,255,0.55)',
+    },
+    sideStatSkeleton: {
+        flex: 1,
+        height: 72,
+        marginHorizontal: 12,
+        borderRadius: 12,
+        backgroundColor: 'rgba(255,255,255,0.08)',
+    },
+    rateRing: {
+        width: 148,
+        height: 148,
+        borderRadius: 74,
+        borderWidth: 9,
+        backgroundColor: 'rgba(255,255,255,0.04)',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginHorizontal: 4,
+    },
+    rateRingSkeleton: {
+        width: 148,
+        height: 148,
+        borderRadius: 74,
+        backgroundColor: 'rgba(255,255,255,0.08)',
+        marginHorizontal: 4,
+    },
+    rateValue: {
+        fontSize: 36,
+        fontFamily: 'Montserrat_700Bold',
+        letterSpacing: -1,
+    },
+    rateLabel: {
+        marginTop: 2,
         fontSize: 12,
         fontFamily: 'Montserrat_500Medium',
+        color: 'rgba(255,255,255,0.55)',
     },
     faceVerifyButton: {
         height: 56,
@@ -750,9 +717,6 @@ const styles = StyleSheet.create({
         marginBottom: layout.spacing.md,
         paddingHorizontal: layout.spacing.xl,
         gap: layout.spacing.sm,
-    },
-    faceVerifyIcon: {
-        marginRight: layout.spacing.xs,
     },
     faceVerifyButtonText: {
         fontSize: 16,
@@ -768,10 +732,6 @@ const styles = StyleSheet.create({
     },
     scrollView: {
         flex: 1,
-    },
-    scrollContent: {
-        paddingHorizontal: layout.spacing.xl,
-        paddingTop: layout.spacing.xxl * 2,
     },
     notificationButton: {
         width: 40,
@@ -798,54 +758,31 @@ const styles = StyleSheet.create({
         fontSize: 10,
         fontFamily: 'Montserrat_700Bold',
     },
+    sectionHeader: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginTop: layout.spacing.xxl,
+        marginBottom: layout.spacing.sm,
+        paddingHorizontal: layout.spacing.xl,
+    },
     sectionTitle: {
         fontSize: 18,
         fontFamily: 'Montserrat_600SemiBold',
     },
-    gridContainer: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        justifyContent: 'space-between',
-    },
-    menuButton: {
-        borderRadius: layout.borderRadius.lg,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: GRID_GAP,
-        paddingHorizontal: layout.spacing.xs,
-        paddingVertical: layout.spacing.md,
-    },
-    iconContainer: {
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: layout.spacing.sm,
-        height: 36,
-    },
-    menuButtonText: {
-        fontSize: 11,
+    seeAll: {
+        fontSize: 13,
         fontFamily: 'Montserrat_600SemiBold',
-        textAlign: 'center',
     },
     historyList: {
+        paddingHorizontal: layout.spacing.xl,
         paddingBottom: layout.spacing.xl,
     },
     historyItem: {
         flexDirection: 'row',
-        justifyContent: 'space-between',
         alignItems: 'center',
-        padding: layout.spacing.md,
-        borderRadius: layout.borderRadius.md,
-        marginBottom: layout.spacing.sm,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.05,
-        shadowRadius: 2,
-        elevation: 1,
-    },
-    historyLeft: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        flex: 1,
+        paddingVertical: 14,
+        gap: 12,
     },
     historyIconContainer: {
         width: 40,
@@ -853,88 +790,31 @@ const styles = StyleSheet.create({
         borderRadius: 20,
         justifyContent: 'center',
         alignItems: 'center',
-        marginRight: layout.spacing.md,
     },
     historyInfo: {
         flex: 1,
     },
     historyCourse: {
-        fontFamily: 'Montserrat_500Medium',
+        fontSize: 15,
+        fontFamily: 'Montserrat_600SemiBold',
+        letterSpacing: -0.2,
     },
     historyDate: {
-        marginTop: 2,
-    },
-    statusBadge: {
-        paddingHorizontal: 12,
-        paddingVertical: 6,
-        borderRadius: layout.borderRadius.round,
-    },
-    statusPresent: {
-        // Background set inline
-    },
-    statusAbsent: {
-        // Background set inline
+        marginTop: 3,
+        fontSize: 12,
+        fontFamily: 'Montserrat_400Regular',
     },
     statusText: {
-        fontSize: 12,
+        fontSize: 13,
         fontFamily: 'Montserrat_600SemiBold',
+    },
+    emptyRecent: {
+        alignItems: 'center',
+        paddingVertical: 36,
     },
     faceVerifyContainer: {
         marginTop: layout.spacing.xl,
         marginBottom: layout.spacing.md,
-    },
-    faceVerifyCard: {
-        backgroundColor: 'rgba(255, 255, 255, 0.12)',
-        borderRadius: 24,
-        padding: layout.spacing.lg,
-        flexDirection: 'row',
-        alignItems: 'center',
-        borderWidth: 1,
-        borderColor: 'rgba(255, 255, 255, 0.1)',
-    },
-    faceVerifyCardLeft: {
-        marginRight: layout.spacing.md,
-    },
-    faceVerifyIconBg: {
-        width: 56,
-        height: 56,
-        borderRadius: 18,
-        backgroundColor: '#22C55E',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    faceVerifyCardRight: {
-        flex: 1,
-    },
-    faceVerifyStatusRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        marginBottom: 4,
-    },
-    faceVerifyUrgencyText: {
-        fontSize: 10,
-        fontFamily: 'Montserrat_700Bold',
-        color: '#FCA5A5',
-        letterSpacing: 1,
-    },
-    dot: {
-        width: 4,
-        height: 4,
-        borderRadius: 2,
-        backgroundColor: '#FCA5A5',
-        marginLeft: 6,
-    },
-    faceVerifyTitle: {
-        fontSize: 18,
-        fontFamily: 'Montserrat_700Bold',
-        color: '#FFFFFF',
-        marginBottom: 2,
-    },
-    faceVerifyDesc: {
-        fontSize: 12,
-        fontFamily: 'Montserrat_400Regular',
-        color: 'rgba(255, 255, 255, 0.6)',
-        lineHeight: 16,
     },
     privacyGuarantee: {
         flexDirection: 'row',
@@ -948,40 +828,12 @@ const styles = StyleSheet.create({
         fontFamily: 'Montserrat_400Regular',
         color: 'rgba(255, 255, 255, 0.4)',
     },
-    greetingRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: layout.spacing.sm,
-    },
-    securityBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-        borderRadius: 12,
-        gap: 4,
-    },
-    securityBadgeText: {
-        fontSize: 10,
-        fontFamily: 'Montserrat_700Bold',
-    },
-    headerStatsPlaceholder: {
-        height: 120,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginTop: layout.spacing.xl,
-        gap: layout.spacing.sm,
-    },
-    placeholderLine: {
-        height: 12,
-        backgroundColor: 'rgba(255, 255, 255, 0.1)',
-        borderRadius: 6,
-    },
     pendingBannerContainer: {
         marginHorizontal: layout.spacing.xl,
         marginTop: -layout.spacing.lg,
         marginBottom: layout.spacing.md,
         gap: layout.spacing.sm,
+        zIndex: 2,
     },
     pendingBanner: {
         borderRadius: 16,

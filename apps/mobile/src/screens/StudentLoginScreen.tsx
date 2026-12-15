@@ -1,26 +1,28 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity, TextInput } from 'react-native';
+import { View, Text, StyleSheet, KeyboardAvoidingView, Platform, TouchableOpacity } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../theme/useTheme';
 import { colorPalette } from '../theme/colors';
 import { layout } from '../theme/layout';
+import { BottomActionsLayout } from '../components/BottomActionsLayout';
+import { Input } from '../components/Input';
 import { login } from '../services/auth';
 
 interface StudentLoginScreenProps {
     onLogin?: () => void;
     onBack?: () => void;
     onForgotPassword?: () => void;
+    onSignUp?: () => void;
 }
 
-export const StudentLoginScreen = ({ onLogin, onBack, onForgotPassword }: StudentLoginScreenProps) => {
-    const { colors, isDark } = useTheme();
+export const StudentLoginScreen = ({ onLogin, onBack, onForgotPassword, onSignUp }: StudentLoginScreenProps) => {
+    const { colors } = useTheme();
     const insets = useSafeAreaInsets();
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [showPassword, setShowPassword] = useState(false);
 
     const handleLogin = async () => {
         if (!email.trim() || !password.trim()) {
@@ -44,21 +46,12 @@ export const StudentLoginScreen = ({ onLogin, onBack, onForgotPassword }: Studen
 
     return (
         <View style={styles.container}>
-            {/* Header Section */}
-            <View style={[styles.headerSection, { 
+            <View style={[styles.headerSection, {
                 backgroundColor: colors.black,
-                paddingTop: insets.top + layout.spacing.md 
+                paddingTop: insets.top + layout.spacing.md,
             }]}>
-                <TouchableOpacity 
-                    onPress={onBack}
-                    style={styles.backButton}
-                    activeOpacity={0.7}
-                >
-                    <Ionicons 
-                        name="arrow-back" 
-                        size={24} 
-                        color={colors.white}
-                    />
+                <TouchableOpacity onPress={onBack} style={styles.backButton} activeOpacity={0.7}>
+                    <Ionicons name="arrow-back" size={24} color={colors.white} />
                 </TouchableOpacity>
                 <View style={styles.headerTextContainer}>
                     <Text style={[styles.helloText, { color: colors.white }]}>Hello</Text>
@@ -66,129 +59,85 @@ export const StudentLoginScreen = ({ onLogin, onBack, onForgotPassword }: Studen
                 </View>
             </View>
 
-            {/* Form Section */}
             <KeyboardAvoidingView
                 behavior={Platform.OS === 'ios' ? 'padding' : undefined}
                 style={[styles.formSection, { backgroundColor: colors.white }]}
             >
-                <ScrollView 
-                    contentContainerStyle={[
-                        styles.formContent,
-                        { paddingBottom: Math.max(insets.bottom, layout.spacing.xl) }
-                    ]}
-                    showsVerticalScrollIndicator={false}
-                    keyboardShouldPersistTaps="handled"
-                >
-                    {/* Error Message */}
-                    {error && (
-                        <View style={[styles.errorContainer, { backgroundColor: '#fee' }]}>
-                            <Ionicons 
-                                name="alert-circle" 
-                                size={20} 
-                                color="#c33" 
-                            />
-                            <Text style={[styles.errorText, { color: '#c33' }]}>
-                                {error}
-                            </Text>
-                        </View>
-                    )}
-
-                    {/* Email Input */}
-                    <View style={styles.inputGroup}>
-                        <Text style={[styles.inputLabel, { color: colorPalette.grey[700] }]}>Email</Text>
-                        <TextInput
-                            style={[styles.textInput, { 
-                                color: colorPalette.grey[900],
-                                borderBottomColor: colorPalette.grey[300],
-                            }]}
-                            value={email}
-                            onChangeText={(text) => {
-                                setEmail(text);
-                                setError(null);
-                            }}
-                            placeholder="john@email.com"
-                            placeholderTextColor={colorPalette.grey[400]}
-                            keyboardType="email-address"
-                            autoCapitalize="none"
-                            autoComplete="email"
-                        />
-                    </View>
-
-                    {/* Password Input */}
-                    <View style={styles.inputGroup}>
-                        <Text style={[styles.inputLabel, { color: colorPalette.grey[700] }]}>Password</Text>
-                        <View style={styles.passwordContainer}>
-                            <TextInput
-                                style={[styles.textInput, { 
-                                    flex: 1,
-                                    color: colorPalette.grey[900],
-                                    borderBottomColor: colorPalette.grey[300],
-                                }]}
-                                value={password}
-                                onChangeText={(text) => {
-                                    setPassword(text);
-                                    setError(null);
-                                }}
-                                placeholder="••••••"
-                                placeholderTextColor={colorPalette.grey[400]}
-                                secureTextEntry={!showPassword}
-                                autoCapitalize="none"
-                                autoComplete="password"
-                            />
+                <BottomActionsLayout
+                    style={styles.formContent}
+                    contentAlign="flex-start"
+                    actionsStyle={{ paddingHorizontal: 0 }}
+                    actions={
+                        <>
                             <TouchableOpacity
-                                onPress={() => setShowPassword(!showPassword)}
-                                style={styles.eyeIcon}
-                                activeOpacity={0.7}
+                                style={[styles.signInButton, {
+                                    backgroundColor: colors.black,
+                                    opacity: (!email.trim() || !password.trim() || loading) ? 0.5 : 1,
+                                }]}
+                                onPress={handleLogin}
+                                disabled={!email.trim() || !password.trim() || loading}
+                                activeOpacity={0.8}
                             >
-                                <Ionicons
-                                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                                    size={20}
-                                    color={colorPalette.grey[600]}
-                                />
+                                <Text style={[styles.signInButtonText, { color: colors.white }]}>
+                                    {loading ? 'Loading...' : 'SIGN IN'}
+                                </Text>
                             </TouchableOpacity>
+                            <View style={styles.signUpContainer}>
+                                <Text style={[styles.signUpText, { color: colorPalette.grey[600] }]}>
+                                    Don't have an account?{' '}
+                                </Text>
+                                <TouchableOpacity activeOpacity={0.7} onPress={onSignUp}>
+                                    <Text style={[styles.signUpLink, { color: colorPalette.grey[900] }]}>
+                                        Sign Up
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
+                        </>
+                    }
+                >
+                    {error ? (
+                        <View style={styles.errorContainer}>
+                            <Ionicons name="alert-circle" size={20} color="#c33" />
+                            <Text style={styles.errorText}>{error}</Text>
                         </View>
-                    </View>
+                    ) : null}
 
-                    {/* Forgot Password */}
-                    <TouchableOpacity 
+                    <Input
+                        label="Email"
+                        value={email}
+                        onChangeText={(text) => {
+                            setEmail(text);
+                            setError(null);
+                        }}
+                        placeholder="Enter your email"
+                        keyboardType="email-address"
+                        autoCapitalize="none"
+                        autoComplete="email"
+                        icon="mail-outline"
+                    />
+
+                    <Input
+                        label="Password"
+                        value={password}
+                        onChangeText={(text) => {
+                            setPassword(text);
+                            setError(null);
+                        }}
+                        placeholder="Enter your password"
+                        secureTextEntry
+                        autoCapitalize="none"
+                        autoComplete="password"
+                        icon="lock-closed-outline"
+                    />
+
+                    <TouchableOpacity
                         style={styles.forgotPassword}
                         onPress={onForgotPassword}
                         activeOpacity={0.7}
                     >
-                        <Text style={[styles.forgotPasswordText, { color: colorPalette.grey[600] }]}>
-                            Forget password?
-                        </Text>
+                        <Text style={styles.forgotPasswordText}>Forgot password?</Text>
                     </TouchableOpacity>
-
-                    {/* Sign In Button */}
-                    <TouchableOpacity
-                        style={[styles.signInButton, { 
-                            backgroundColor: colors.black,
-                            opacity: (!email.trim() || !password.trim() || loading) ? 0.5 : 1,
-                        }]}
-                        onPress={handleLogin}
-                        disabled={!email.trim() || !password.trim() || loading}
-                        activeOpacity={0.8}
-                    >
-                        {loading ? (
-                            <Text style={[styles.signInButtonText, { color: colors.white }]}>Loading...</Text>
-                        ) : (
-                            <Text style={[styles.signInButtonText, { color: colors.white }]}>SIGN IN</Text>
-                        )}
-                    </TouchableOpacity>
-
-                    {/* Sign Up Link */}
-                    <View style={styles.signUpContainer}>
-                        <Text style={[styles.signUpText, { color: colorPalette.grey[600] }]}>
-                            Don't have an account?{' '}
-                        </Text>
-                        <TouchableOpacity activeOpacity={0.7}>
-                            <Text style={[styles.signUpLink, { color: colorPalette.grey[900] }]}>
-                                Sign Up
-                            </Text>
-                        </TouchableOpacity>
-                    </View>
-                </ScrollView>
+                </BottomActionsLayout>
             </KeyboardAvoidingView>
         </View>
     );
@@ -199,9 +148,8 @@ const styles = StyleSheet.create({
         flex: 1,
     },
     headerSection: {
-        paddingHorizontal: layout.spacing.xl,
+        paddingHorizontal: layout.screen.horizontal,
         paddingBottom: layout.spacing.xxl * 2,
-        overflow: 'hidden',
     },
     backButton: {
         width: 40,
@@ -230,9 +178,9 @@ const styles = StyleSheet.create({
         overflow: 'hidden',
     },
     formContent: {
-        flexGrow: 1,
-        paddingHorizontal: layout.spacing.xl,
-        paddingTop: layout.spacing.xxl * 2,
+        flex: 1,
+        paddingHorizontal: layout.screen.horizontal,
+        paddingTop: layout.spacing.xxl,
     },
     errorContainer: {
         flexDirection: 'row',
@@ -241,49 +189,31 @@ const styles = StyleSheet.create({
         borderRadius: layout.borderRadius.md,
         marginBottom: layout.spacing.lg,
         gap: layout.spacing.sm,
+        backgroundColor: '#fee',
+        width: '100%',
     },
     errorText: {
         flex: 1,
         fontSize: 14,
         fontFamily: 'Montserrat_400Regular',
-    },
-    inputGroup: {
-        marginBottom: layout.spacing.xl,
-    },
-    inputLabel: {
-        fontSize: 14,
-        fontFamily: 'Montserrat_400Regular',
-        marginBottom: layout.spacing.sm,
-    },
-    textInput: {
-        fontSize: 16,
-        fontFamily: 'Montserrat_400Regular',
-        paddingVertical: layout.spacing.sm,
-        borderBottomWidth: 1,
-    },
-    passwordContainer: {
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    eyeIcon: {
-        padding: layout.spacing.xs,
-        marginLeft: layout.spacing.sm,
+        color: '#c33',
     },
     forgotPassword: {
         alignSelf: 'flex-end',
-        marginTop: layout.spacing.sm,
-        marginBottom: layout.spacing.xxl,
+        marginTop: -layout.spacing.xs,
+        marginBottom: layout.spacing.md,
     },
     forgotPasswordText: {
         fontSize: 14,
-        fontFamily: 'Montserrat_400Regular',
+        fontFamily: 'Montserrat_500Medium',
+        color: colorPalette.grey[600],
     },
     signInButton: {
-        height: 56,
-        borderRadius: 28,
+        width: '100%',
+        height: layout.screen.actionButtonHeight,
+        borderRadius: layout.screen.actionButtonRadius,
         justifyContent: 'center',
         alignItems: 'center',
-        marginBottom: layout.spacing.xxl,
     },
     signInButtonText: {
         fontSize: 16,
@@ -294,6 +224,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         justifyContent: 'center',
         alignItems: 'center',
+        marginTop: layout.spacing.sm,
     },
     signUpText: {
         fontSize: 14,

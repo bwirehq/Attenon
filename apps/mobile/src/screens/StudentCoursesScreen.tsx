@@ -1,5 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, RefreshControl, BackHandler, Animated } from 'react-native';
+import {
+    View,
+    Text,
+    StyleSheet,
+    TouchableOpacity,
+    ScrollView,
+    RefreshControl,
+    BackHandler,
+    Animated,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -14,7 +23,6 @@ import { StudentCourseAttendanceScreen } from './StudentCourseAttendanceScreen';
 
 const CACHE_KEY_COURSES = '@student_courses_data';
 const CACHE_KEY_COURSE_STATS = '@student_course_stats';
-const PURE_GREEN = '#22C55E';
 
 interface CourseStats {
     [courseId: string]: {
@@ -24,37 +32,41 @@ interface CourseStats {
 }
 
 interface StudentCoursesScreenProps {
-    onBack: () => void;
+    onBack?: () => void;
+    hideBack?: boolean;
 }
 
-export const StudentCoursesScreen = ({ onBack }: StudentCoursesScreenProps) => {
+export const StudentCoursesScreen = ({ onBack, hideBack }: StudentCoursesScreenProps) => {
     const { colors, isDark } = useTheme();
     const insets = useSafeAreaInsets();
     const shimmerAnimation = useRef(new Animated.Value(0)).current;
 
     useEffect(() => {
         const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
+            if (hideBack || !onBack) return false;
             onBack();
             return true;
         });
         return () => backHandler.remove();
-    }, [onBack]);
+    }, [onBack, hideBack]);
 
     useEffect(() => {
-        Animated.loop(
+        const animation = Animated.loop(
             Animated.sequence([
                 Animated.timing(shimmerAnimation, {
                     toValue: 1,
-                    duration: 1500,
+                    duration: 1400,
                     useNativeDriver: true,
                 }),
                 Animated.timing(shimmerAnimation, {
                     toValue: 0,
-                    duration: 1500,
+                    duration: 1400,
                     useNativeDriver: true,
                 }),
             ])
-        ).start();
+        );
+        animation.start();
+        return () => animation.stop();
     }, []);
 
     const [courses, setCourses] = useState<Class[]>([]);
@@ -99,10 +111,12 @@ export const StudentCoursesScreen = ({ onBack }: StudentCoursesScreenProps) => {
             }
 
             const stats: CourseStats = {};
-            courseIds.forEach(id => {
-                const courseLogs = data?.filter(l => l.class_id === id) || [];
+            courseIds.forEach((id) => {
+                const courseLogs = data?.filter((l) => l.class_id === id) || [];
                 const total = courseLogs.length;
-                const present = courseLogs.filter(l => l.status === 'present' || l.status === 'late').length;
+                const present = courseLogs.filter(
+                    (l) => l.status === 'present' || l.status === 'late'
+                ).length;
                 stats[id] = {
                     percentage: total > 0 ? Math.round((present / total) * 100) : -1,
                     total,
@@ -123,9 +137,11 @@ export const StudentCoursesScreen = ({ onBack }: StudentCoursesScreenProps) => {
                 setCourses(data);
                 await AsyncStorage.setItem(CACHE_KEY_COURSES, JSON.stringify(data));
 
-                // Fetch attendance stats for all courses
                 if (data.length > 0) {
-                    const stats = await fetchCourseStats(user.id, data.map(c => c.id));
+                    const stats = await fetchCourseStats(
+                        user.id,
+                        data.map((c) => c.id)
+                    );
                     setCourseStats(stats);
                     await AsyncStorage.setItem(CACHE_KEY_COURSE_STATS, JSON.stringify(stats));
                 }
@@ -148,10 +164,9 @@ export const StudentCoursesScreen = ({ onBack }: StudentCoursesScreenProps) => {
         fetchCourses();
     };
 
-    // Group courses by department
     const groupedCourses = React.useMemo(() => {
         const groups: Record<string, Class[]> = {};
-        courses.forEach(course => {
+        courses.forEach((course) => {
             const dept = course.department || 'Other';
             if (!groups[dept]) groups[dept] = [];
             groups[dept].push(course);
@@ -159,100 +174,24 @@ export const StudentCoursesScreen = ({ onBack }: StudentCoursesScreenProps) => {
         return groups;
     }, [courses]);
 
-    const getDeptColor = (dept: string) => {
-        if (dept.includes('Computer')) return colorPalette.frozenLake;
-        if (dept.includes('Software')) return colorPalette.yellowGreen;
-        return colorPalette.inkBlack;
-    };
+    const sheetBg = isDark ? colorPalette.grey[900] : colors.white;
+    const pageFill = sheetBg;
+    const ink = isDark ? '#FFFFFF' : '#111111';
+    const muted = isDark ? colorPalette.grey[400] : colorPalette.grey[500];
+    const hairline = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
 
-    const getPercentageColor = (percentage: number) => {
-        if (percentage >= 75) return PURE_GREEN;
-        if (percentage >= 50) return '#F59E0B';
-        return '#EF4444';
-    };
-
-    const getPercentageBgColor = (percentage: number) => {
-        if (percentage >= 75) return isDark ? 'rgba(34, 197, 94, 0.15)' : 'rgba(34, 197, 94, 0.1)';
-        if (percentage >= 50) return isDark ? 'rgba(245, 158, 11, 0.15)' : 'rgba(245, 158, 11, 0.1)';
-        return isDark ? 'rgba(239, 68, 68, 0.15)' : 'rgba(239, 68, 68, 0.1)';
-    };
-
-    // Percentage Badge Component (no SVG needed)
-    const PercentageBadge = ({ percentage }: { percentage: number }) => {
-        const hasData = percentage >= 0;
-        const color = hasData ? getPercentageColor(percentage) : colors.text.tertiary;
-        const bgColor = hasData ? getPercentageBgColor(percentage) : (isDark ? colorPalette.grey[800] : colorPalette.grey[100]);
-
-        return (
-            <View style={[styles.percentageBadge, { backgroundColor: bgColor, borderColor: hasData ? color : 'transparent', borderWidth: hasData ? 2 : 0 }]}>
-                <Text style={[styles.percentageText, { color: color }]}>
-                    {hasData ? `${percentage}%` : '—'}
-                </Text>
-            </View>
-        );
+    const percentageBar = (percentage: number) => {
+        if (percentage < 0) return isDark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.12)';
+        if (percentage >= 75) return isDark ? '#4ADE80' : '#1F9D5C';
+        if (percentage >= 50) return isDark ? '#FBBF24' : '#C97C06';
+        return isDark ? '#F87171' : '#DC3E42';
     };
 
     const shimmerOpacity = shimmerAnimation.interpolate({
         inputRange: [0, 1],
-        outputRange: [0.3, 0.7],
+        outputRange: [0.35, 0.7],
     });
 
-    const SkeletonBox = ({ style }: { style?: any }) => (
-        <Animated.View
-            style={[
-                {
-                    backgroundColor: isDark ? colorPalette.grey[700] : colorPalette.grey[200],
-                    borderRadius: 8,
-                    opacity: shimmerOpacity,
-                },
-                style,
-            ]}
-        />
-    );
-
-    const CourseCardSkeleton = () => (
-        <View style={[styles.courseCard, {
-            backgroundColor: isDark ? colorPalette.grey[900] : colors.white,
-            borderLeftColor: isDark ? colorPalette.grey[600] : colorPalette.grey[300],
-            borderLeftWidth: 3,
-        }]}>
-            <View style={styles.courseItemHeader}>
-                <View style={styles.courseBasicInfo}>
-                    <View style={styles.codeRow}>
-                        <SkeletonBox style={{ width: 70, height: 22, borderRadius: 20 }} />
-                        <SkeletonBox style={{ width: 60, height: 14 }} />
-                    </View>
-                    <SkeletonBox style={{ width: '85%', height: 18, marginBottom: 8 }} />
-                    <View style={styles.scheduleRow}>
-                        <SkeletonBox style={{ width: 14, height: 14, borderRadius: 7 }} />
-                        <SkeletonBox style={{ width: 120, height: 12 }} />
-                    </View>
-                </View>
-            </View>
-        </View>
-    );
-
-    const DeptGroupSkeleton = () => (
-        <View style={styles.deptGroup}>
-            <View style={styles.deptHeader}>
-                <SkeletonBox style={{ width: 4, height: 18, borderRadius: 2 }} />
-                <SkeletonBox style={{ width: 150, height: 14 }} />
-            </View>
-            {[1, 2].map((i) => (
-                <CourseCardSkeleton key={i} />
-            ))}
-        </View>
-    );
-
-    const CoursesSkeleton = () => (
-        <View>
-            {[1, 2].map((i) => (
-                <DeptGroupSkeleton key={i} />
-            ))}
-        </View>
-    );
-
-    // Show course attendance detail if a course is selected
     if (selectedCourse) {
         return (
             <StudentCourseAttendanceScreen
@@ -263,100 +202,164 @@ export const StudentCoursesScreen = ({ onBack }: StudentCoursesScreenProps) => {
     }
 
     return (
-        <View style={[styles.container, { backgroundColor: colors.background }]}>
-            <View
-                style={[
-                    styles.headerSection,
-                    {
-                        backgroundColor: colors.black,
-                        paddingTop: insets.top + layout.spacing.sm,
-                    },
-                ]}
-            >
-                <View style={styles.headerContent}>
-                    <TouchableOpacity onPress={onBack} style={styles.backButton}>
-                        <Ionicons name="arrow-back" size={24} color={colors.white} />
-                    </TouchableOpacity>
-                    <Text style={[styles.headerTitle, { color: colors.white }]}>My Courses</Text>
-                    <View style={{ width: 40 }} />
-                </View>
-            </View>
-
+        <View style={[styles.container, { backgroundColor: pageFill }]}>
             <ScrollView
-                style={styles.scrollView}
-                contentContainerStyle={styles.scrollContent}
+                style={[styles.scroll, { backgroundColor: pageFill }]}
+                contentContainerStyle={{
+                    paddingBottom: insets.bottom + (hideBack ? 120 : layout.spacing.xl),
+                    flexGrow: 1,
+                }}
+                showsVerticalScrollIndicator={false}
                 refreshControl={
-                    <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colorPalette.frozenLake[500]]} />
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={onRefresh}
+                        tintColor="#fff"
+                    />
                 }
             >
+                <View
+                    style={[
+                        styles.headerSection,
+                        {
+                            backgroundColor: colors.black,
+                            paddingTop: insets.top + layout.spacing.md,
+                        },
+                    ]}
+                >
+                    <View style={styles.headerRow}>
+                        {hideBack ? (
+                            <View style={styles.headerSide} />
+                        ) : (
+                            <TouchableOpacity onPress={onBack} style={styles.headerSide} hitSlop={12}>
+                                <Ionicons name="chevron-back" size={22} color="#fff" />
+                            </TouchableOpacity>
+                        )}
+                        <View style={styles.headerCenter}>
+                            <Text style={styles.headerTitle}>My Courses</Text>
+                            <Text style={styles.headerSubtitle}>
+                                {courses.length > 0
+                                    ? `${courses.length} enrolled`
+                                    : 'Enrolled classes'}
+                            </Text>
+                        </View>
+                        <View style={styles.headerSide} />
+                    </View>
+                </View>
+
+                <View
+                    style={[
+                        styles.sheet,
+                        {
+                            backgroundColor: sheetBg,
+                            minHeight: layout.window.height * 0.55,
+                            flexGrow: 1,
+                        },
+                    ]}
+                >
                 {isInitialLoad && loading ? (
-                    <CoursesSkeleton />
+                    <View style={styles.section}>
+                        <Animated.View
+                            style={[
+                                styles.skeletonLabel,
+                                { backgroundColor: hairline, opacity: shimmerOpacity },
+                            ]}
+                        />
+                        {[1, 2, 3].map((i) => (
+                            <Animated.View
+                                key={i}
+                                style={[
+                                    styles.skeletonRow,
+                                    {
+                                        borderBottomColor: hairline,
+                                        opacity: shimmerOpacity,
+                                    },
+                                ]}
+                            >
+                                <View style={[styles.skeletonBlock, { backgroundColor: hairline, width: 72 }]} />
+                                <View style={[styles.skeletonBlock, { backgroundColor: hairline, width: 180, marginTop: 8 }]} />
+                            </Animated.View>
+                        ))}
+                    </View>
                 ) : courses.length === 0 ? (
-                    <View style={styles.emptyState}>
-                        <Ionicons name="library-outline" size={80} color={colors.text.tertiary} />
-                        <Text style={[styles.emptyTitle, { color: colors.text.primary }]}>No Courses Found</Text>
-                        <Text style={[styles.emptySubtitle, { color: colors.text.secondary }]}>
-                            You are not enrolled in any courses yet.
+                    <View style={styles.empty}>
+                        <View
+                            style={[
+                                styles.emptyIcon,
+                                {
+                                    backgroundColor: isDark
+                                        ? colorPalette.grey[800]
+                                        : colorPalette.grey[100],
+                                },
+                            ]}
+                        >
+                            <Ionicons name="library-outline" size={28} color={muted} />
+                        </View>
+                        <Text style={[styles.emptyTitle, { color: ink }]}>No courses yet</Text>
+                        <Text style={[styles.emptyBody, { color: muted }]}>
+                            You are not enrolled in any courses
                         </Text>
                     </View>
                 ) : (
-                    Object.entries(groupedCourses).map(([dept, deptCourses]) => {
-                        const deptColors = getDeptColor(dept);
-                        const accentColor = deptColors[500];
-                        const bgColor = isDark ? deptColors[900] : deptColors[50];
+                    Object.entries(groupedCourses).map(([dept, deptCourses]) => (
+                        <View key={dept}>
+                            <Text style={[styles.dayHeader, { color: muted }]}>{dept}</Text>
+                            {deptCourses.map((course, idx) => {
+                                const stats = courseStats[course.id];
+                                const percentage = stats?.percentage ?? -1;
 
-                        return (
-                            <View key={dept} style={styles.deptGroup}>
-                                <View style={styles.deptHeader}>
-                                    <View style={[styles.deptLine, { backgroundColor: accentColor }]} />
-                                    <Text style={[styles.deptTitle, { color: colors.text.primary }]}>
-                                        {dept} <Text style={{ color: colors.text.tertiary, fontSize: 13, fontFamily: 'Montserrat_500Medium' }}>({deptCourses.length})</Text>
-                                    </Text>
-                                </View>
-
-                                {deptCourses.map(course => {
-                                    const stats = courseStats[course.id];
-                                    const percentage = stats?.percentage ?? -1;
-
-                                    return (
-                                        <TouchableOpacity
-                                            key={course.id}
-                                            style={[styles.courseCard, {
-                                                backgroundColor: isDark ? colorPalette.grey[900] : colors.white,
-                                            }]}
-                                            onPress={() => setSelectedCourse(course)}
-                                            activeOpacity={0.7}
-                                        >
-                                            <View style={styles.courseItemHeader}>
-                                                <View style={styles.courseBasicInfo}>
-                                                    <View style={styles.codeRow}>
-                                                        <View style={[styles.codeBadge, { backgroundColor: bgColor }]}>
-                                                            <Text style={[styles.courseCode, { color: accentColor }]}>{course.course_code}</Text>
-                                                        </View>
-                                                        {course.level && (
-                                                            <Text style={[styles.levelText, { color: colors.text.tertiary }]}>{course.level} Level</Text>
-                                                        )}
-                                                    </View>
-                                                    <Text style={[styles.courseTitle, { color: colors.text.primary }]} numberOfLines={2}>{course.title}</Text>
-                                                    {course.schedule && (
-                                                        <View style={styles.scheduleRow}>
-                                                            <Ionicons name="time-outline" size={14} color={colors.text.tertiary} />
-                                                            <Text style={[styles.scheduleText, { color: colors.text.tertiary }]}>{course.schedule}</Text>
-                                                        </View>
-                                                    )}
-                                                </View>
-                                                <View style={styles.courseRight}>
-                                                    <PercentageBadge percentage={percentage} />
-                                                    <Ionicons name="chevron-forward" size={18} color={colors.text.tertiary} style={{ marginTop: 6 }} />
-                                                </View>
+                                return (
+                                    <TouchableOpacity
+                                        key={course.id}
+                                        activeOpacity={0.7}
+                                        onPress={() => setSelectedCourse(course)}
+                                        style={[
+                                            styles.row,
+                                            idx < deptCourses.length - 1 && {
+                                                borderBottomWidth: StyleSheet.hairlineWidth,
+                                                borderBottomColor: hairline,
+                                            },
+                                        ]}
+                                    >
+                                        <View
+                                            style={[
+                                                styles.accentBar,
+                                                { backgroundColor: percentageBar(percentage) },
+                                            ]}
+                                        />
+                                        <View style={styles.rowMain}>
+                                            <View style={styles.rowTop}>
+                                                <Text
+                                                    style={[styles.courseTitle, { color: ink }]}
+                                                    numberOfLines={1}
+                                                >
+                                                    {course.title}
+                                                </Text>
+                                                <Text
+                                                    style={[
+                                                        styles.percentText,
+                                                        {
+                                                            color:
+                                                                percentage >= 0
+                                                                    ? percentageBar(percentage)
+                                                                    : muted,
+                                                        },
+                                                    ]}
+                                                >
+                                                    {percentage >= 0 ? `${percentage}%` : '—'}
+                                                </Text>
                                             </View>
-                                        </TouchableOpacity>
-                                    );
-                                })}
-                            </View>
-                        );
-                    })
+                                            <Text style={[styles.courseMeta, { color: muted }]} numberOfLines={1}>
+                                                {course.course_code}
+                                            </Text>
+                                        </View>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </View>
+                    ))
                 )}
+                </View>
             </ScrollView>
         </View>
     );
@@ -367,145 +370,139 @@ const styles = StyleSheet.create({
         flex: 1,
     },
     headerSection: {
-        paddingHorizontal: layout.spacing.xl,
-        paddingBottom: layout.spacing.md,
-        borderBottomLeftRadius: 20,
-        borderBottomRightRadius: 20,
+        paddingHorizontal: layout.spacing.lg,
+        paddingBottom: layout.spacing.xxl + 12,
     },
-    headerContent: {
+    headerRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        marginBottom: layout.spacing.sm,
+        minHeight: 48,
     },
-    backButton: {
+    headerSide: {
         width: 40,
         height: 40,
+        alignItems: 'center',
         justifyContent: 'center',
-        alignItems: 'flex-start',
+    },
+    headerCenter: {
+        flex: 1,
+        alignItems: 'center',
     },
     headerTitle: {
-        fontSize: 20,
+        fontSize: 17,
         fontFamily: 'Montserrat_700Bold',
-    },
-    headerInfo: {
-        marginTop: 4,
+        color: '#fff',
+        letterSpacing: -0.2,
     },
     headerSubtitle: {
+        marginTop: 2,
+        fontSize: 12,
+        fontFamily: 'Montserrat_500Medium',
+        color: 'rgba(255,255,255,0.55)',
+    },
+    scroll: {
+        flex: 1,
+    },
+    sheet: {
+        marginTop: -35,
+        borderTopLeftRadius: 50,
+        borderTopRightRadius: 50,
+        overflow: 'hidden',
+        paddingBottom: layout.spacing.lg,
+        paddingTop: layout.spacing.sm,
+    },
+    section: {
+        paddingTop: layout.spacing.md,
+    },
+    dayHeader: {
+        paddingHorizontal: layout.spacing.lg,
+        paddingTop: layout.spacing.lg,
+        paddingBottom: layout.spacing.sm,
+        fontSize: 12,
+        fontFamily: 'Montserrat_600SemiBold',
+        letterSpacing: 0.4,
+        textTransform: 'uppercase',
+    },
+    row: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        paddingVertical: 14,
+        paddingHorizontal: layout.spacing.lg,
+        gap: 12,
+    },
+    accentBar: {
+        width: 3,
+        borderRadius: 2,
+        alignSelf: 'stretch',
+        minHeight: 36,
+        marginTop: 2,
+    },
+    rowMain: {
+        flex: 1,
+        gap: 4,
+    },
+    rowTop: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    courseTitle: {
+        flex: 1,
+        fontSize: 15,
+        fontFamily: 'Montserrat_600SemiBold',
+        letterSpacing: -0.2,
+    },
+    percentText: {
+        fontSize: 13,
+        fontFamily: 'Montserrat_700Bold',
+        letterSpacing: -0.2,
+        minWidth: 40,
+        textAlign: 'right',
+    },
+    courseMeta: {
         fontSize: 12,
         fontFamily: 'Montserrat_500Medium',
     },
-    scrollView: {
+    empty: {
         flex: 1,
-    },
-    scrollContent: {
-        padding: layout.spacing.md,
-        paddingBottom: 40,
-    },
-    loadingContainer: {
-        marginTop: 100,
         alignItems: 'center',
+        justifyContent: 'center',
+        paddingVertical: 80,
+        paddingHorizontal: layout.spacing.xl,
+        gap: 10,
     },
-    emptyState: {
-        marginTop: 80,
+    emptyIcon: {
+        width: 64,
+        height: 64,
+        borderRadius: 32,
         alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 4,
     },
     emptyTitle: {
-        fontSize: 20,
-        fontFamily: 'Montserrat_700Bold',
-        marginTop: layout.spacing.lg,
-    },
-    emptySubtitle: {
-        fontSize: 15,
-        fontFamily: 'Montserrat_500Medium',
-        marginTop: 8,
+        fontSize: 17,
+        fontFamily: 'Montserrat_600SemiBold',
         textAlign: 'center',
     },
-    deptGroup: {
-        marginBottom: layout.spacing.lg,
+    emptyBody: {
+        fontSize: 14,
+        fontFamily: 'Montserrat_400Regular',
+        textAlign: 'center',
     },
-    deptHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
+    skeletonLabel: {
+        width: 140,
+        height: 12,
+        borderRadius: 6,
         marginBottom: layout.spacing.sm,
-        paddingHorizontal: layout.spacing.xs,
+        marginHorizontal: layout.spacing.lg,
     },
-    deptLine: {
-        width: 4,
-        height: 18,
-        borderRadius: 2,
-        marginRight: 8,
+    skeletonRow: {
+        paddingVertical: 16,
+        marginHorizontal: layout.spacing.lg,
+        borderBottomWidth: StyleSheet.hairlineWidth,
     },
-    deptTitle: {
-        fontSize: 13,
-        fontFamily: 'Montserrat_700Bold',
-        letterSpacing: 0.5,
-    },
-    courseCard: {
-        borderRadius: 16,
-        padding: layout.spacing.md,
-        marginBottom: layout.spacing.sm,
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.06,
-        shadowRadius: 6,
-        elevation: 3,
-    },
-    courseItemHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-    },
-    courseBasicInfo: {
-        flex: 1,
-        marginRight: layout.spacing.md,
-    },
-    courseRight: {
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    codeRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        marginBottom: 4,
-    },
-    codeBadge: {
-        paddingHorizontal: 10,
-        paddingVertical: 3,
-        borderRadius: 20,
-    },
-    courseCode: {
-        fontSize: 10,
-        fontFamily: 'Montserrat_700Bold',
-    },
-    levelText: {
-        fontSize: 11,
-        fontFamily: 'Montserrat_600SemiBold',
-    },
-    courseTitle: {
-        fontSize: 15,
-        fontFamily: 'Montserrat_700Bold',
-        marginBottom: 4,
-    },
-    scheduleRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 4,
-    },
-    scheduleText: {
-        fontSize: 11,
-        fontFamily: 'Montserrat_500Medium',
-    },
-    percentageBadge: {
-        width: 50,
-        height: 50,
-        borderRadius: 25,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    percentageText: {
-        fontSize: 13,
-        fontFamily: 'Montserrat_700Bold',
+    skeletonBlock: {
+        height: 12,
+        borderRadius: 6,
     },
 });
