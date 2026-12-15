@@ -3,24 +3,27 @@
 import logging
 import httpx
 from typing import Optional, List
-from datetime import datetime, timedelta
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Header, HTTPException, status, Depends, UploadFile, File, Form
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.core.supabase import get_supabase_client
+from app.core.supabase import get_supabase_admin_client
 from app.core.config import get_settings
 from app.core.security import verify_token
+from app.services.attendance_policy import require_open_session, require_role
 # Import face extraction from face.py
 from app.api.routes.face import extract_face_encoding
 
 router = APIRouter()
 logger = logging.getLogger("attenon-api.attendance")
 settings = get_settings()
+MAX_ATTENDANCE_IMAGE_BYTES = 8 * 1024 * 1024
+
 
 class StartSessionRequest(BaseModel):
     class_id: str
-    duration_minutes: int
+    duration_minutes: int = Field(ge=1, le=240)
 
 class StartSessionResponse(BaseModel):
     success: bool
@@ -69,7 +72,7 @@ async def send_expo_notifications(tokens: List[str], title: str, body: str, data
                 }
             )
             response.raise_for_status()
-            logger.info(f"Notification response: status={response.status_code}, body={response.text}")
+
     except Exception as e:
         logger.exception(f"Failed to send notifications: {e}")
 
@@ -89,18 +92,14 @@ async def start_session(
     token = authorization.split(" ")[1]
     payload = verify_token(token)
     user_id = payload.get("sub")
-    role = payload.get("role", "student")
-    
-    if role != "instructor":
-        # Double check profile if metadata isn't set correct
-        supabase = get_supabase_client()
-        profile = supabase.table("profiles").select("role").eq("id", user_id).single().execute()
-        if not profile.data or profile.data.get("role") != "instructor":
-             raise HTTPException(status_code=403, detail="Only instructors can start sessions")
+    supabase = get_supabase_admin_client()
+    require_role(supabase, user_id, "instructor")
+    assigned_class = supabase.table("classes").select("id").eq(
+        "id", request.class_id
+    ).eq("instructor_id", user_id).limit(1).execute()
+    if not assigned_class.data:
+        raise HTTPException(status_code=403, detail="You cannot start attendance for this class")
 
-    # 2. Create Session
-    supabase = get_supabase_client()
-    
     # Calculate expiry (DB trigger handles this, but we can also pass it if we want explicit control)
     # Let's rely on the DB trigger we created for consistency
     
@@ -110,7 +109,7 @@ async def start_session(
             "instructor_id": user_id,
             "duration_minutes": request.duration_minutes,
             "is_active": True,
-            "started_at": datetime.utcnow().isoformat()
+            "started_at": datetime.now(timezone.utc).isoformat()
             # expires_at is auto-calculated by DB trigger
         }
         
@@ -155,9 +154,11 @@ async def start_session(
             message="Session started and notifications sent."
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.exception(f"Error starting session: {e}")
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        logger.exception("Failed to start attendance session")
+        raise HTTPException(status_code=500, detail="Could not start attendance") from e
 
 @router.post("/mark-attendance-self", response_model=MarkAttendanceResponse)
 async def mark_attendance_self(
@@ -169,46 +170,45 @@ async def mark_attendance_self(
     Student marks their own attendance.
     Requires 1:1 Face Verification.
     """
-    logger.info(f"====== MARK ATTENDANCE REQUEST RECEIVED ======")
-    logger.info(f"Session ID: {session_id}")
-    logger.info(f"File: {file.filename}, Content-Type: {file.content_type}")
-    
-    # 1. Auth Check
     if not authorization or not authorization.startswith("Bearer "):
-         logger.error("No authorization header provided")
-         raise HTTPException(status_code=401, detail="Unauthorized")
-    
-    token = authorization.split(" ")[1]
-    payload = verify_token(token)
-    user_id = payload.get("sub")
-    
-    # Use service role client for database operations (has full access)
-    from app.core.supabase import get_supabase_admin_client
-    supabase = get_supabase_admin_client()
-    
-    # 2. Validate Session
-    session = supabase.table("attendance_sessions").select("*").eq("id", session_id).single().execute()
-    if not session.data:
-        raise HTTPException(status_code=404, detail="Session not found")
-        
-    sess = session.data
-    if not sess.get('is_active'):
-         raise HTTPException(status_code=400, detail="Session is closed")
-         
-    expires_at = sess.get('expires_at')
-    if expires_at:
-        # Check if expired
-        expiry = datetime.fromisoformat(expires_at.replace('Z', '+00:00'))
-        if datetime.now(expiry.tzinfo) > expiry:
-             raise HTTPException(status_code=400, detail="Session expired")
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
-    # 3. Check Duplicate
-    existing = supabase.table("attendance_logs").select("id").eq("session_id", session_id).eq("student_id", user_id).execute()
-    if existing.data and len(existing.data) > 0:
-         return MarkAttendanceResponse(success=True, status="present", message="Already marked present")
+    payload = verify_token(authorization.split(" ", 1)[1])
+    user_id = payload.get("sub")
+    supabase = get_supabase_admin_client()
+    require_role(supabase, user_id, "student")
+
+    result = supabase.table("attendance_sessions").select("*").eq(
+        "id", session_id
+    ).limit(1).execute()
+    if not result.data:
+        raise HTTPException(status_code=404, detail="Session not found")
+    sess = result.data[0]
+    require_open_session(sess)
+
+    enrollment = supabase.table("enrollments").select("student_id").eq(
+        "class_id", sess["class_id"]
+    ).eq("student_id", user_id).limit(1).execute()
+    if not enrollment.data:
+        raise HTTPException(status_code=403, detail="You are not enrolled in this class")
+
+    existing = supabase.table("attendance_logs").select("status").eq(
+        "session_id", session_id
+    ).eq("student_id", user_id).limit(1).execute()
+    if existing.data:
+        recorded_status = existing.data[0].get("status")
+        if recorded_status in ("present", "late"):
+            return MarkAttendanceResponse(
+                success=True, status=recorded_status, message="Attendance already recorded"
+            )
+        raise HTTPException(status_code=409, detail="An attendance record already exists")
 
     # 4. Extract Face
-    image_data = await file.read()
+    image_data = await file.read(MAX_ATTENDANCE_IMAGE_BYTES + 1)
+    if not image_data:
+        raise HTTPException(status_code=400, detail="No image received")
+    if len(image_data) > MAX_ATTENDANCE_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Attendance image is too large")
     import asyncio
     loop = asyncio.get_running_loop()
     live_embedding = await loop.run_in_executor(None, extract_face_encoding, image_data)
@@ -231,12 +231,12 @@ async def mark_attendance_self(
         logger.error(f"User {user_id} marked as registered but no face_encoding found")
         raise HTTPException(status_code=500, detail="Face data not found. Please re-register your face")
     
-    # 6. 1:1 Verification (The "Trick")
+    # 6. Verify the enrolled student's identity
     # Call the secure SQL function we created
     try:
         logger.info(f"=== Starting Face Verification ===")
-        logger.info(f"User ID: {user_id}")
-        logger.info(f"Embedding type: {type(live_embedding)}, length: {len(live_embedding) if live_embedding else 0}")
+
+
         logger.info(f"Threshold: {settings.FACE_MATCH_THRESHOLD}")
         
         # Pass the embedding as a list directly - Supabase Python client handles the conversion
@@ -248,21 +248,28 @@ async def mark_attendance_self(
         
         logger.info(f"Calling RPC verify_face_match...")
         match_result = supabase.rpc("verify_face_match", rpc_params).execute()
-        
-        logger.info(f"RPC Response: data={match_result.data}, count={match_result.count}")
+
         
         # Check if there was an error in the response
         if hasattr(match_result, 'error') and match_result.error:
             logger.error(f"RPC Error: {match_result.error}")
-            raise HTTPException(status_code=500, detail=f"Database RPC error: {match_result.error}")
+            raise HTTPException(status_code=500, detail="Verification temporarily unavailable")
         
         is_match = match_result.data
-        logger.info(f"Match result: {is_match} (type: {type(is_match)})")
+
         
-        if not is_match:
+        if is_match is not True:
              logger.warning(f"Face verification FAILED - similarity below threshold {settings.FACE_MATCH_THRESHOLD}")
              raise HTTPException(status_code=403, detail="Face verification failed. Face does not match profile.")
              
+        # Recheck the session after inference, before saving attendance.
+        latest = supabase.table("attendance_sessions").select("*").eq(
+            "id", session_id
+        ).limit(1).execute()
+        if not latest.data:
+            raise HTTPException(status_code=404, detail="Session not found")
+        require_open_session(latest.data[0])
+
         # 7. Mark Attendance
         logger.info(f"✅ Face verified successfully! Marking attendance...")
         log = {
@@ -271,11 +278,11 @@ async def mark_attendance_self(
             "session_id": session_id,
             "status": "present",
             "confidence": 0.99, # We verified it
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat()
         }
         
         insert_result = supabase.table("attendance_logs").insert(log).execute()
-        logger.info(f"Attendance log inserted: {insert_result.data}")
+
         
         logger.info(f"✅ Attendance marked successfully for user {user_id}")
         return MarkAttendanceResponse(
@@ -288,7 +295,7 @@ async def mark_attendance_self(
         raise
     except Exception as e:
         logger.exception(f"❌ Verification error: {type(e).__name__}: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Internal server error during verification: {str(e)}") from e
+        raise HTTPException(status_code=500, detail="Could not verify attendance") from e
 
 @router.get("/")
 async def list_attendance():
