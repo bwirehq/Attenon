@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from app.core.supabase import get_supabase_admin_client
 from app.core.config import get_settings
 from app.core.security import verify_token
+from app.services.attendance_policy import require_open_session, require_role
 # Import face extraction from face.py
 from app.api.routes.face import extract_face_encoding
 
@@ -18,29 +19,6 @@ router = APIRouter()
 logger = logging.getLogger("attenon-api.attendance")
 settings = get_settings()
 MAX_ATTENDANCE_IMAGE_BYTES = 8 * 1024 * 1024
-
-
-def require_role(supabase, user_id: str, expected_role: str) -> None:
-    if not user_id:
-        raise HTTPException(status_code=401, detail="Unauthorized")
-    profile = supabase.table("profiles").select("role").eq(
-        "id", user_id
-    ).limit(1).execute()
-    if not profile.data or profile.data[0].get("role") != expected_role:
-        raise HTTPException(status_code=403, detail="This action is not available for your role")
-
-
-def require_open_session(session: dict) -> None:
-    if not session.get("is_active"):
-        raise HTTPException(status_code=400, detail="Session is closed")
-    try:
-        expiry = datetime.fromisoformat(session["expires_at"].replace("Z", "+00:00"))
-        if expiry.tzinfo is None:
-            expiry = expiry.replace(tzinfo=timezone.utc)
-    except (KeyError, TypeError, ValueError, AttributeError):
-        raise HTTPException(status_code=400, detail="Session expiry is unavailable")
-    if datetime.now(timezone.utc) >= expiry:
-        raise HTTPException(status_code=400, detail="Session expired")
 
 
 class StartSessionRequest(BaseModel):

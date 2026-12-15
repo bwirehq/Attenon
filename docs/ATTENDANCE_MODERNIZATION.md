@@ -12,7 +12,7 @@ This branch is a first, deliberately incomplete foundation. Do not merge or depl
 
 ## First changes
 
-The live monitor is read-only and counts present/late records rather than every record. The FastAPI self-attendance endpoint checks role, enrollment and session validity; it bounds image uploads and checks session expiry after inference. The session creation endpoint checks instructor assignment.
+The live monitor is read-only and counts present/late records rather than every record. The FastAPI self-attendance endpoint checks role, enrollment and session validity; it bounds image uploads and checks session expiry after inference. The session creation endpoint checks instructor assignment, and the mobile session-start service now uses that endpoint. The monitor uses a native alert for load failures. Focused policy tests are included; run them from apps/api with `python -m pytest tests/test_attendance_policy.py`.
 
 These changes alone do not enforce the complete policy. The deployed database, legacy face capture and direct client-side session/absence writes still need a coordinated migration. No production database change is included.
 

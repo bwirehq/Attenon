@@ -9,6 +9,7 @@ import {
     BackHandler,
     ActivityIndicator,
     RefreshControl,
+    Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -16,7 +17,6 @@ import { useTheme } from '../theme/useTheme';
 import { colorPalette } from '../theme/colors';
 import { layout } from '../theme/layout';
 import { supabase } from '../lib/supabase';
-import { CustomAlert } from '../components/CustomAlert';
 
 interface AttendanceMonitorScreenProps {
     sessionId: string;
@@ -57,31 +57,6 @@ export const AttendanceMonitorScreen = ({
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [timeRemaining, setTimeRemaining] = useState('');
-    const [alertConfig, setAlertConfig] = useState<{
-        visible: boolean;
-        title: string;
-        message: string;
-        icon?: string;
-        iconColor?: string;
-        actions: Array<{ text: string; onPress?: () => void; style?: 'default' | 'cancel' | 'destructive' }>;
-    }>({
-        visible: false,
-        title: '',
-        message: '',
-        actions: [],
-    });
-
-    const showAlert = (title: string, message: string, actions: any[], icon?: string, iconColor?: string) => {
-        setAlertConfig({
-            visible: true,
-            title,
-            message,
-            actions,
-            icon,
-            iconColor,
-        });
-    };
-
     useEffect(() => {
         const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
             onBack();
@@ -201,13 +176,7 @@ export const AttendanceMonitorScreen = ({
             setStudents(studentList);
         } catch (error) {
             console.error('Error fetching students:', error);
-            showAlert(
-                'Error',
-                'Failed to load student list.',
-                [{ text: 'OK', style: 'default' }],
-                'alert-circle-outline',
-                '#EF4444'
-            );
+            Alert.alert('Unable to load students', 'Please check your connection and try again.');
         } finally {
             if (showSpinner) {
                 setLoading(false);
@@ -373,15 +342,7 @@ export const AttendanceMonitorScreen = ({
                 </View>
             </View>
 
-            <CustomAlert
-                visible={alertConfig.visible}
-                title={alertConfig.title}
-                message={alertConfig.message}
-                actions={alertConfig.actions}
-                icon={alertConfig.icon}
-                iconColor={alertConfig.iconColor}
-                onClose={() => setAlertConfig((prev) => ({ ...prev, visible: false }))}
-            />
+
         </View>
     );
 };

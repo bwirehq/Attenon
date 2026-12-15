@@ -1,5 +1,5 @@
 import { API_CONFIG } from '../lib/config';
-import { getAccessToken, getCurrentUser } from './session';
+import { getAccessToken } from './session';
 import { supabase } from '../lib/supabase';
 
 interface StartSessionResponse {
@@ -23,35 +23,39 @@ export const AttendanceApi = {
         try {
             console.log(`[AttendanceApi] Starting session for class: ${class_id} (${duration_minutes} mins)`);
 
-            const user = await getCurrentUser();
-            if (!user) return { success: false, session_id: '', message: '', error: 'Not authenticated' };
-
-            // We use Supabase directly for starting the session.
-            // This is faster and avoids 404s if the Python backend is only for Face AI.
-            // The DB triggers we added will handle creating the notifications for students.
-            const { data, error } = await supabase
-                .from('attendance_sessions')
-                .insert({
-                    class_id,
-                    instructor_id: user.id,
-                    duration_minutes,
-                    is_active: true,
-                    started_at: new Date().toISOString()
-                })
-                .select()
-                .single();
-
-            if (error) {
-                console.error('[AttendanceApi] Supabase insert error:', error);
-                return { success: false, session_id: '', message: '', error: error.message };
+            const token = await getAccessToken();
+            if (!token) {
+                return { success: false, session_id: '', message: '', error: 'Not authenticated' };
             }
-
-            console.log('[AttendanceApi] Session started successfully:', data.id);
-            return {
-                success: true,
-                session_id: data.id,
-                message: 'Session started successfully'
-            };
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 20000);
+            try {
+                const response = await fetch(`${API_CONFIG.FACE_API_URL}/attendance/start-session`, {
+                    method: 'POST',
+                    headers: {
+                        Authorization: `Bearer ${token}`,
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ class_id, duration_minutes }),
+                    signal: controller.signal,
+                });
+                const result = await response.json();
+                if (!response.ok || result.success !== true || typeof result.session_id !== 'string') {
+                    return {
+                        success: false,
+                        session_id: '',
+                        message: '',
+                        error: typeof result.detail === 'string' ? result.detail : 'Unable to start attendance',
+                    };
+                }
+                return {
+                    success: true,
+                    session_id: result.session_id,
+                    message: result.message || 'Session started successfully',
+                };
+            } finally {
+                clearTimeout(timeout);
+            }
 
         } catch (error: any) {
             console.error('[AttendanceApi] Start session error:', error);
