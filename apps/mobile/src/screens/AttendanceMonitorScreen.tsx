@@ -57,7 +57,6 @@ export const AttendanceMonitorScreen = ({
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [timeRemaining, setTimeRemaining] = useState('');
-    const [markingStudent, setMarkingStudent] = useState<string | null>(null);
     const [alertConfig, setAlertConfig] = useState<{
         visible: boolean;
         title: string;
@@ -175,12 +174,12 @@ export const AttendanceMonitorScreen = ({
             // Get attendance logs for this session
             const { data: logs } = await supabase
                 .from('attendance_logs')
-                .select('student_id, timestamp')
+                .select('student_id, timestamp, status')
                 .eq('session_id', sessionId);
 
             // Merge data
             const studentList: EnrolledStudent[] = (enrollments || []).map((enrollment: any) => {
-                const log = logs?.find(l => l.student_id === enrollment.profiles.id);
+                const log = logs?.find(l => l.student_id === enrollment.profiles.id && (l.status === 'present' || l.status === 'late'));
                 return {
                     id: enrollment.profiles.id,
                     email: enrollment.profiles.email,
@@ -217,130 +216,6 @@ export const AttendanceMonitorScreen = ({
                 setRefreshing(false);
             }
         }
-    };
-
-    const handleManualMark = async (studentId: string, studentName: string) => {
-        showAlert(
-            'Manual Mark',
-            `How do you want to mark ${studentName}?`,
-            [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                    text: 'Mark Present',
-                    style: 'default',
-                    onPress: async () => {
-                        try {
-                            setMarkingStudent(studentId);
-
-                            const { data: sessionData } = await supabase
-                                .from('attendance_sessions')
-                                .select('class_id')
-                                .eq('id', sessionId)
-                                .single();
-
-                            if (!sessionData) {
-                                throw new Error('Session not found');
-                            }
-
-                            const { error } = await supabase
-                                .from('attendance_logs')
-                                .insert({
-                                    session_id: sessionId,
-                                    class_id: sessionData.class_id,
-                                    student_id: studentId,
-                                    status: 'present',
-                                    confidence: 1.0,
-                                    timestamp: new Date().toISOString(),
-                                });
-
-                            if (error) {
-                                throw error;
-                            }
-
-                            // Soft refresh without big reload spinner
-                            await fetchStudents({ showSpinner: false });
-
-                            showAlert(
-                                'Marked Present',
-                                `${studentName} has been marked present.`,
-                                [{ text: 'OK', style: 'default' }],
-                                'checkmark-circle-outline',
-                                colorPalette.yellowGreen[500]
-                            );
-                        } catch (error: any) {
-                            console.error('Error marking attendance:', error);
-                            showAlert(
-                                'Error',
-                                error.message || 'Failed to mark attendance.',
-                                [{ text: 'OK', style: 'default' }],
-                                'alert-circle-outline',
-                                '#EF4444'
-                            );
-                        } finally {
-                            setMarkingStudent(null);
-                        }
-                    },
-                },
-                {
-                    text: 'Mark Absent',
-                    style: 'destructive',
-                    onPress: async () => {
-                        try {
-                            setMarkingStudent(studentId);
-
-                            const { data: sessionData } = await supabase
-                                .from('attendance_sessions')
-                                .select('class_id')
-                                .eq('id', sessionId)
-                                .single();
-
-                            if (!sessionData) {
-                                throw new Error('Session not found');
-                            }
-
-                            const { error } = await supabase
-                                .from('attendance_logs')
-                                .insert({
-                                    session_id: sessionId,
-                                    class_id: sessionData.class_id,
-                                    student_id: studentId,
-                                    status: 'absent',
-                                    confidence: 0.0,
-                                    timestamp: new Date().toISOString(),
-                                });
-
-                            if (error) {
-                                throw error;
-                            }
-
-                            // Soft refresh without big reload spinner
-                            await fetchStudents({ showSpinner: false });
-
-                            showAlert(
-                                'Marked Absent',
-                                `${studentName} has been marked absent.`,
-                                [{ text: 'OK', style: 'default' }],
-                                'close-circle-outline',
-                                '#EF4444'
-                            );
-                        } catch (error: any) {
-                            console.error('Error marking absence:', error);
-                            showAlert(
-                                'Error',
-                                error.message || 'Failed to mark absence.',
-                                [{ text: 'OK', style: 'default' }],
-                                'alert-circle-outline',
-                                '#EF4444'
-                            );
-                        } finally {
-                            setMarkingStudent(null);
-                        }
-                    },
-                },
-            ],
-            'person-circle-outline',
-            colorPalette.frozenLake[500]
-        );
     };
 
     const stats = {
@@ -419,7 +294,7 @@ export const AttendanceMonitorScreen = ({
                     <View style={styles.sectionHeader}>
                         <Text style={[styles.sectionTitle, { color: colors.text.primary }]}>Students</Text>
                         <Text style={[styles.sectionSubtitle, { color: colors.text.secondary }]}>
-                            Tap unmarked students to mark them present
+                            Attendance updates after student verification.
                         </Text>
                     </View>
 
@@ -439,19 +314,15 @@ export const AttendanceMonitorScreen = ({
                     ) : (
                         <View style={styles.studentsList}>
                             {students.map((student) => (
-                                <TouchableOpacity
+                                <View
                                     key={student.id}
                                     style={[
                                         styles.studentCard,
                                         {
                                             backgroundColor: isDark ? colorPalette.grey[800] : colors.white,
                                             borderLeftColor: student.marked ? colorPalette.frozenLake[500] : '#EF4444',
-                                            opacity: markingStudent === student.id ? 0.6 : 1,
                                         }
                                     ]}
-                                    onPress={() => !student.marked && handleManualMark(student.id, student.full_name)}
-                                    disabled={student.marked || markingStudent === student.id}
-                                    activeOpacity={student.marked ? 1 : 0.7}
                                 >
                                     <View style={styles.studentInfo}>
                                         <View style={styles.studentHeader}>
@@ -484,14 +355,7 @@ export const AttendanceMonitorScreen = ({
                                             )}
                                         </View>
                                     </View>
-                                    {markingStudent === student.id ? (
-                                        <ActivityIndicator size="small" color={colorPalette.frozenLake[500]} />
-                                    ) : !student.marked ? (
-                                        <Ionicons name="create-outline" size={20} color={colors.text.tertiary} />
-                                    ) : (
-                                        <View style={{ width: 20 }} />
-                                    )}
-                                </TouchableOpacity>
+                                </View>
                             ))}
                         </View>
                     )}
